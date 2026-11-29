@@ -97,11 +97,23 @@ export function handleMsgList(ws, msg, ctx) {
       beforeSeq: before_seq,
       limit: limit ?? 50,
     })
-    sendWs(ws, { t: 'msg.list_result', reply_to: msg.id, ok: true, body: { ...result, messages: withRendered(result.messages), channel_id, direction: 'before' } })
+    const msgIds = result.messages.map(m => m.msg_id)
+    const replyCounts = msgIds.length ? messageService.getReplyCountsForMessages({ msgIds }) : {}
+    const messages = result.messages.map(m => ({
+      ...m,
+      rendered_text: renderMarkdown(m.text).html,
+      reply_count: replyCounts[m.msg_id] ?? 0,
+    }))
+    sendWs(ws, { t: 'msg.list_result', reply_to: msg.id, ok: true, body: { ...result, messages, channel_id, direction: 'before' } })
     return
   }
 
-  const result = messageService.listMessages({ channelId: channel_id, userId: ws.data.userId, afterSeq: after_seq ?? 0, limit: limit ?? 50 })
+  const result = messageService.listMessages({
+    channelId: channel_id,
+    userId: ws.data.userId,
+    afterSeq: after_seq ?? 0,
+    limit: limit ?? 50
+  })
   sendWs(ws, { t: 'msg.list_result', reply_to: msg.id, ok: true, body: { ...result, messages: withRendered(result.messages), channel_id, direction: 'after' } })
 }
 

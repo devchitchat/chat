@@ -450,6 +450,10 @@ function _buildMessageFragment(msgs, model) {
     }
     const article = msg.card ? makeAgentCardEl(msg, ctx) : makeMessageEl(msg, ctx)
     _postProcess(article, msg.reactions ?? [], msg.msg_id)
+    if ((msg.reply_count ?? 0) > 0) {
+      article.dataset.replyCount = String(msg.reply_count)
+      _updateReplyCountLink(article, msg.reply_count)
+    }
     fragment.appendChild(article)
     prevDate = dateKey
   }
