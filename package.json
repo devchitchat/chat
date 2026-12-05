@@ -29,7 +29,7 @@
     "migrate/"
   ],
   "dependencies": {
-    "@devchitchat/index97": "^3.3.2"
+    "@devchitchat/index97": "^3.3.3"
   },
   "main": "index.js",
   "module": "index.js",

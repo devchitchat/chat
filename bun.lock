@@ -5,11 +5,11 @@
     "": {
       "name": "@devchitchat/chat",
       "dependencies": {
-        "@devchitchat/index97": "^3.3.2",
+        "@devchitchat/index97": "^3.3.3",
       },
     },
   },
   "packages": {
-    "@devchitchat/index97": ["@devchitchat/index97@3.3.2", "", { "peerDependencies": { "typescript": "^5" }, "optionalPeers": ["typescript"], "bin": { "index97": "cli.js" } }, "sha512-up8+SeHakqyAw1jOv6R2zlmdoKoQx43aqvV7bfSSXAzOljM5aRK46EQrM2yXQWNqYfn2xo/uBNKMW+cYq3Cw/A=="],
+    "@devchitchat/index97": ["@devchitchat/index97@3.3.3", "", { "peerDependencies": { "typescript": "^5" }, "optionalPeers": ["typescript"], "bin": { "index97": "cli.js" } }, "sha512-eGaxXeENdjXc7wVDe3bUt//ypItirxpvc1FdYttsCQ7rSYcKXD6SscvupMPEaS0hq+rkYUnQHziZAyoo7WC3sg=="],
   }
 }
