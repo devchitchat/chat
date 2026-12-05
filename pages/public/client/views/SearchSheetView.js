@@ -21,7 +21,6 @@ export class SearchSheetView {
   #resultsEl
   #emptyEl
   #cancelEl
-  #btnNavSearch
   #searchTimer = null
 
   /**
@@ -37,28 +36,50 @@ export class SearchSheetView {
     this.#resultsEl  = document.getElementById('search-results')
     this.#emptyEl    = document.getElementById('search-results-empty')
     this.#cancelEl   = document.getElementById('search-sheet-cancel')
-    this.#btnNavSearch = document.getElementById('btn-nav-search')
 
     this.#bindEvents()
+  }
+
+  // Bound handler kept as a field so we can removeEventListener by reference.
+  #onViewportChange = () => {
+    if (this.#sheetEl?.style.display !== 'flex') return
+    const vv = window.visualViewport
+    if (!vv) return
+    // iOS scrolls the layout viewport to bring the focused input into the
+    // visible area when the keyboard appears, shifting fixed elements upward.
+    // vv.offsetTop tells us how far the layout has scrolled; we counter it by
+    // moving the sheet down by the same amount. We also shrink the sheet's
+    // bottom to stay above the keyboard.
+    const topOffset     = vv.offsetTop
+    const keyboardHeight = Math.max(0, window.innerHeight - vv.height - topOffset)
+    this.#sheetEl.style.top    = `calc(10vh + ${topOffset}px)`
+    this.#sheetEl.style.bottom = `${keyboardHeight}px`
   }
 
   open() {
     if (!this.#sheetEl || !this.#backdropEl) return
     this.#backdropEl.hidden = false
     this.#sheetEl.style.display = 'flex'
+    // Focus synchronously — iOS only shows the keyboard when focus() is called
+    // within the original user gesture. A setTimeout delay breaks that.
+    this.#inputEl?.focus()
     requestAnimationFrame(() => {
       this.#backdropEl.classList.add('visible')
       this.#sheetEl.classList.add('visible')
     })
-    this.#btnNavSearch?.classList.add('active')
-    setTimeout(() => this.#inputEl?.focus(), 320)
+    window.visualViewport?.addEventListener('scroll', this.#onViewportChange)
+    window.visualViewport?.addEventListener('resize', this.#onViewportChange)
   }
 
   close() {
     if (!this.#sheetEl || !this.#backdropEl) return
+    window.visualViewport?.removeEventListener('scroll', this.#onViewportChange)
+    window.visualViewport?.removeEventListener('resize', this.#onViewportChange)
+    // Reset any keyboard-induced position adjustments before animating out
+    this.#sheetEl.style.top    = ''
+    this.#sheetEl.style.bottom = ''
     this.#backdropEl.classList.remove('visible')
     this.#sheetEl.classList.remove('visible')
-    this.#btnNavSearch?.classList.remove('active')
     this.#sheetEl.addEventListener('transitionend', () => {
       this.#sheetEl.style.display = ''
       this.#backdropEl.hidden = true

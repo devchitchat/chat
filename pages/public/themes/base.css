@@ -37,11 +37,14 @@ html, body {
   font-family: var(--font-sans);
 }
 
-/* Prevent the document body from scrolling or rubber-banding on iOS.
-   Only needed on mobile where panels are position:fixed full-viewport slides. */
+/* Mobile layout: panels are position:fixed slides; body scroll is unwanted.
+   100lvh = large viewport height (full screen with browser chrome retracted),
+   which in PWA standalone equals the physical screen and correctly anchors
+   position:fixed; bottom:0 to the true physical bottom.
+   overscroll-behavior:none suppresses rubber-banding (iOS Safari 16+). */
 @media (max-width: 700px) {
   html, body {
-    overflow: hidden;
+    height: 100lvh;
     overscroll-behavior: none;
   }
 }
@@ -560,10 +563,6 @@ details summary {
   bottom: 0;
   background: var(--bg-sidebar);
 }
-/* Bottom tab nav covers identity, activity, and search on mobile */
-@media (max-width: 700px) {
-  .sidebar-footer { display: none; }
-}
 
 .sidebar-username {
   font-size: 13px;
@@ -922,8 +921,6 @@ details summary {
   gap: 8px;
   padding: 12px 16px;
   padding-bottom: calc(12px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--border);
-  background: var(--bg-topbar);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   position: relative;
@@ -1337,10 +1334,7 @@ mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: va
   .chat-header { touch-action: none; }
   .composer {
     touch-action: pan-y;
-    /* .chat-panel already accounts for safe-area-inset-bottom via its own
-       padding-bottom; don't add it again here or the input floats to the
-       top of the bar. */
-    padding-bottom: 12px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
   }
 
   /* dvh = dynamic viewport height — shrinks when the keyboard opens,
@@ -1362,7 +1356,7 @@ mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: va
     top: 0;
     left: 0;
     right: 0;
-    height: 100dvh;
+    height: 100lvh;
     width: 100%;
     transform: translateX(100%);
     transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1);
@@ -1418,37 +1412,57 @@ mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: va
 }
 
 @media (max-width: 700px) {
+  /* Floating glass nav: pill on the left, search circle on the right */
   .bottom-nav {
     display: flex;
+    align-items: center;
+    justify-content: space-between;
     position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
+    bottom: 12px;
+    left: 16px;
+    right: 16px;
     z-index: 50;
-    background: var(--bg-sidebar);
-    border-top: 1px solid var(--border);
-    padding-bottom: env(safe-area-inset-bottom);
+    background: transparent;
+    border: none;
+    padding-bottom: 0;
+    pointer-events: none; /* let clicks pass through the gap between pill and circle */
+  }
+
+  /* Glass pill containing You + Activity */
+  .bottom-nav-pill {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 6px;
+    background: color-mix(in srgb, var(--bg-sidebar) 80%, transparent);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border-radius: 100px;
+    border: 0.5px solid color-mix(in srgb, var(--border) 60%, transparent);
+    pointer-events: auto;
   }
 
   .bottom-nav-btn {
-    flex: 1;
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 3px;
-    padding: 8px 4px;
+    padding: 7px 16px;
     border: none;
     background: transparent;
     color: var(--text-muted);
     cursor: pointer;
-    transition: color var(--transition);
-    min-height: 48px;
+    border-radius: 100px;
+    transition: background var(--transition), color var(--transition);
+    -webkit-tap-highlight-color: transparent;
   }
 
   .bottom-nav-btn:active,
   .bottom-nav-btn.active {
-    color: var(--accent);
+    background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+    color: var(--text-primary);
   }
 
   .bottom-nav-icon {
@@ -1462,9 +1476,56 @@ mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: va
     letter-spacing: 0.02em;
   }
 
-  /* Push chat panel content above bottom nav */
-  .chat-panel { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
-  .sidebar    { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
+  /* User avatar inside the You button */
+  .bottom-nav-avatar {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 600;
+    color: #fff;
+    background: var(--accent);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .bottom-nav-avatar .avatar-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  /* Standalone search circle on the right */
+  .bottom-nav-search {
+    width: 50px;
+    height: 50px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    cursor: pointer;
+    color: var(--text-muted);
+    background: color-mix(in srgb, var(--bg-sidebar) 80%, transparent);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 0.5px solid color-mix(in srgb, var(--border) 60%, transparent);
+    transition: background var(--transition), color var(--transition);
+    -webkit-tap-highlight-color: transparent;
+    pointer-events: auto;
+  }
+  .bottom-nav-search:active {
+    background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+    color: var(--text-primary);
+  }
+  .bottom-nav-search svg {
+    width: 20px;
+    height: 20px;
+  }
+
 
   /* Thread panel: swipe-open slides in from the right on mobile.
      z-index 55 > bottom-nav (50) so the panel covers the nav when open.
@@ -1493,6 +1554,8 @@ mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: va
     pointer-events: none;
   }
 }
+
+/* ── PWA (home screen) overrides ─────────────────────────────────────────── */
 
 /* ── Search sheet — mobile bottom nav + desktop overlay ──────────────────── */
 

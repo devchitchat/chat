@@ -253,26 +253,13 @@ new SessionBannerView(model)
 
 const searchSheetView = new SearchSheetView(model, ws)
 
-// Sidebar search button (desktop only — footer icon, hidden on mobile via CSS)
+// Sidebar search button — footer icon in the sidebar
 const sidebarSearchTrigger = document.getElementById('sidebar-search-trigger')
 if (sidebarSearchTrigger) {
   sidebarSearchTrigger.addEventListener('click', () => searchSheetView.open())
 }
 
-// ── 8. Bottom nav (mobile) + sidebar search (desktop) ────────────────────────
-
-const btnNavChannels = document.getElementById('btn-nav-channels')
-const btnNavActivity = document.getElementById('btn-nav-activity')
-const btnNavSearch   = document.getElementById('btn-nav-search')
-const btnNavYou      = document.getElementById('btn-nav-you')
-
-// Channels tab → show sidebar (go back to channel list on mobile)
-if (btnNavChannels) {
-  btnNavChannels.addEventListener('click', () => {
-    document.body.classList.add('sidebar-open')
-    patchSettings({ mobile_chat_open: false })
-  })
-}
+// ── 8. Activity / You / Search ────────────────────────────────────────────────
 
 // Back button in chat header (mobile) — show sidebar
 // Delegated on document so it survives SPA navigation DOM morphs.
@@ -282,26 +269,6 @@ document.addEventListener('click', e => {
     patchSettings({ mobile_chat_open: false })
   }
 })
-
-if (btnNavActivity) {
-  btnNavActivity.addEventListener('click', () => {
-    openActivitySheet()
-  })
-}
-
-if (btnNavSearch) {
-  btnNavSearch.addEventListener('click', () => {
-    document.dispatchEvent(new CustomEvent('bottomnav:search'))
-  })
-}
-
-// (Search sheet is now managed by SearchSheetView — see section 7d above)
-
-if (btnNavYou) {
-  btnNavYou.addEventListener('click', () => {
-    document.dispatchEvent(new CustomEvent('bottomnav:you'))
-  })
-}
 
 // ── 8b-i. Activity sheet ──────────────────────────────────────────────────────
 
@@ -313,13 +280,13 @@ const activityCancel     = document.getElementById('activity-sheet-cancel')
 const activityDot        = document.getElementById('activity-dot')
 const sidebarActivityDot = document.getElementById('sidebar-activity-dot')
 
-// Sidebar footer Activity button (desktop)
+// Sidebar footer Activity button
 const sidebarBtnActivity = document.getElementById('sidebar-btn-activity')
 if (sidebarBtnActivity) {
   sidebarBtnActivity.addEventListener('click', openActivitySheet)
 }
 
-// Sidebar footer You button (desktop)
+// Sidebar footer You button
 const sidebarBtnYou = document.getElementById('sidebar-btn-you')
 if (sidebarBtnYou) {
   sidebarBtnYou.addEventListener('click', openYouSheet)
@@ -333,7 +300,6 @@ function openActivitySheet() {
     activityBackdrop.classList.add('visible')
     activitySheet.classList.add('visible')
   })
-  btnNavActivity?.classList.add('active')
   sidebarBtnActivity?.classList.add('active')
   _renderActivityFeed()
   model.markActivityRead()
@@ -345,7 +311,6 @@ function closeActivitySheet() {
   if (!activitySheet || !activityBackdrop) return
   activityBackdrop.classList.remove('visible')
   activitySheet.classList.remove('visible')
-  btnNavActivity?.classList.remove('active')
   sidebarBtnActivity?.classList.remove('active')
   const done = () => { activitySheet.hidden = true; activityBackdrop.hidden = true }
   let timer = setTimeout(done, 300)
@@ -394,7 +359,6 @@ function openYouSheet() {
     youBackdrop.classList.add('visible')
     youSheet.classList.add('visible')
   })
-  btnNavYou?.classList.add('active')
   _updateNotifUI()
 }
 
@@ -402,14 +366,12 @@ function closeYouSheet() {
   if (!youSheet || !youBackdrop) return
   youBackdrop.classList.remove('visible')
   youSheet.classList.remove('visible')
-  btnNavYou?.classList.remove('active')
   youSheet.addEventListener('transitionend', () => {
     youSheet.hidden    = true
     youBackdrop.hidden = true
   }, { once: true })
 }
 
-document.addEventListener('bottomnav:you', openYouSheet)
 if (youBackdrop) youBackdrop.addEventListener('click', closeYouSheet)
 document.getElementById('you-sheet-done')?.addEventListener('click', closeYouSheet)
 if (youSheet) attachSheetSwipeDismiss(youSheet, closeYouSheet)
