@@ -6,6 +6,10 @@ function sanitizeForFrontEnd(html) {
   let output = html.toString()
   output = output.replaceAll('<script>', '')
   output = output.replaceAll('</script>', '')
+  // Escape handlebars-style delimiters so the Index97 layout step doesn't
+  // treat message content as template directives (e.g. {{content}}).
+  output = output.replaceAll('{{', '&#123;&#123;')
+  output = output.replaceAll('}}', '&#125;&#125;')
   return output
 }
 
