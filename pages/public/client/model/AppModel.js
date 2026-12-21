@@ -442,10 +442,26 @@ export class AppModel extends EventTarget {
   #mentionedChannels = new Set()  // channel_ids with @mention
   #urgentChannels    = new Set()  // channel_ids with urgent mention
   #dmUnread          = new Set()  // channel_ids with unread DM
+  #channelUnread     = new Set()  // non-DM channel_ids with a new message since last viewed
 
   get mentionedChannels() { return this.#mentionedChannels }
   get urgentChannels()    { return this.#urgentChannels }
   get dmUnread()          { return this.#dmUnread }
+  get channelUnread()     { return this.#channelUnread }
+
+  /**
+   * A new top-level message was posted in a channel (server `channel.activity`).
+   * Mark it unread unless the user is looking at it, sent it themselves (e.g. from
+   * another device), or it's a DM (DMs keep their own unread handling).
+   */
+  noteChannelActivity({ channelId, userId }) {
+    if (!channelId || channelId === this.#currentChannelId) return
+    if (userId && userId === this.#userId) return
+    if (this.dms?.some(d => d.channel_id === channelId)) return
+    if (this.#channelUnread.has(channelId)) return
+    this.#channelUnread.add(channelId)
+    this.#dispatch(Ev.UNREAD_UPDATED, { channelUnread: this.#channelUnread })
+  }
 
   addMention(channelId, urgent = false) {
     if (urgent) this.#urgentChannels.add(channelId)
@@ -462,8 +478,10 @@ export class AppModel extends EventTarget {
     this.#mentionedChannels.delete(channelId)
     this.#urgentChannels.delete(channelId)
     this.#dmUnread.delete(channelId)
+    const hadUnread = this.#channelUnread.delete(channelId)
     this.#dispatch(Ev.MENTIONS_UPDATED, { mentionedChannels: this.#mentionedChannels, urgentChannels: this.#urgentChannels })
     this.#dispatch(Ev.DMS_UPDATED, { dmUnread: this.#dmUnread })
+    if (hadUnread) this.#dispatch(Ev.UNREAD_UPDATED, { channelUnread: this.#channelUnread })
   }
 
   // ─────────────────────────────────────────────────────────────────────────

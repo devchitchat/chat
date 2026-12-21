@@ -106,6 +106,20 @@ export class ChatServer {
     this.#broadcastToAll(payload)
   }
 
+  /**
+   * A new top-level message was posted: send a content-free `channel.activity` notice
+   * to every active member except the sender, on their `user:<id>` topic, so any of
+   * their open clients can mark the channel unread in the sidebar.
+   */
+  notifyChannelActivity({ channelId, senderId, msgId, seq, ts }) {
+    const body = { channel_id: channelId, msg_id: msgId, seq, user_id: senderId, ts }
+    const payload = JSON.stringify({ v: 1, server_ts: Date.now(), t: 'channel.activity', ok: true, body })
+    for (const m of this.channelService.listChannelMembers(channelId)) {
+      if (m.user_id === senderId) continue
+      this.server?.publish(`user:${m.user_id}`, payload)
+    }
+  }
+
   // ── Bun WebSocket lifecycle ────────────────────────────────────────────────
 
   #open(ws) {
@@ -284,6 +298,7 @@ export class ChatServer {
       unsubscribeUserFromChannel:(userId, chId)     => this.#unsubscribeUserFromChannel(userId, chId),
       sendDigest:                (ws, uid, ts)      => this.#sendDigest(ws, uid, ts),
       dispatchMentions:          (args)             => this.#dispatchMentions(args),
+      notifyChannelActivity:     (args)             => this.notifyChannelActivity(args),
       getIceServers:             ()                 => this.#getIceServers(),
       attachUser:                (ws, user, sid)    => this.#attachUser(ws, user, sid),
     }

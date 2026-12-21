@@ -84,6 +84,15 @@ export class SidebarView {
     m.addEventListener(Ev.THREAD_CLOSED,  () => this.#onThreadClosed())
     m.addEventListener(Ev.MENTIONS_UPDATED, () => this.#updateMentionDots())
     m.addEventListener(Ev.DMS_UPDATED,      () => this.#renderChannels(m.channels))
+    m.addEventListener(Ev.UNREAD_UPDATED,   () => this.#updateUnread())
+  }
+
+  /** Toggle the bold unread style on channel rows without re-rendering the list. */
+  #updateUnread() {
+    const unread = this.#model.channelUnread
+    this.#root.querySelectorAll('.channel-item[data-channel-id]').forEach(li => {
+      li.classList.toggle('ch-unread', unread.has(li.dataset.channelId))
+    })
   }
 
   #onThreadOpened({ parentMsgId }) {
@@ -132,6 +141,7 @@ export class SidebarView {
       const dotAttr    = hasUrgent ? ' data-urgent=""' : hasMention ? ' data-mention=""' : ''
       const isDM       = section === 'dms'
       const isUnread   = isDM && this.#model.dmUnread.has(ch.channel_id)
+      const isChUnread = !isDM && this.#model.channelUnread.has(ch.channel_id)
       const name       = isDM
         ? (ch.with_user?.display_name ?? ch.name ?? ch.channel_id)
         : ch.name
@@ -153,7 +163,7 @@ export class SidebarView {
         : ''
 
       return `
-        <li class="channel-item${isActive ? ' active' : ''}${isUnread ? ' dm-unread' : ''}${isEnded ? ' session-ended' : ''}"
+        <li class="channel-item${isActive ? ' active' : ''}${isUnread ? ' dm-unread' : ''}${isChUnread ? ' ch-unread' : ''}${isEnded ? ' session-ended' : ''}"
             data-channel-id="${escHtml(ch.channel_id)}"
             data-section="${section}"
             draggable="true"

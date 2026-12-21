@@ -55,6 +55,13 @@ export function handleMsgSend(ws, msg, ctx) {
 
   publishChannel(channel_id, { t: 'msg.event', ok: true, body: eventBody })
 
+  // Tell members who aren't viewing this channel that it has a new message (sidebar
+  // unread styling). Their sockets only subscribe to channels they've opened, so this
+  // goes to each member's user topic. Thread replies don't mark the channel unread.
+  if (!result.parent_msg_id) {
+    ctx.notifyChannelActivity?.({ channelId: channel_id, senderId: ws.data.userId, msgId: result.msg_id, seq: result.seq, ts: result.ts })
+  }
+
   // If this is a thread reply, also publish thread.reply_event so open thread panels update
   if (result.parent_msg_id) {
     publishChannel(channel_id, {

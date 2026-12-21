@@ -249,6 +249,12 @@ details summary {
 .ch-prefix--private { font-size: 11px; }
 .ch-prefix--session { font-size: 14px; opacity: 0.7; }
 
+/* Channel unread: a new message since the user last viewed the channel */
+.channel-item.ch-unread .channel-link {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
 /* DM unread indicator */
 .channel-item.dm-unread .channel-link {
   color: var(--text-primary);
