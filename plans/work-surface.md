@@ -4,6 +4,7 @@
 **Date:** 2026-12-23
 **Touches:** chat (server + client), chatopsjs, agent runtime (non-mesh platform repo), new `helper` runtime
 **Mockup:** `/workspace/mockups/work-surface/` (index.html, out/work-surface.mp4)
+**Part of:** `plans/agent-platform.md` Phase 4 (external agents drive the Work surface)
 
 ---
 
@@ -52,7 +53,7 @@
 |---|---|
 | **Surface** | The persistent workspace for a channel. Always present. Items accumulate across Works. One per channel. |
 | **Work** | One agent execution within the channel's surface: `open → running → awaiting_approval → done / failed / cancelled`. Does not create or destroy the surface. |
-| **Owner** | The bot that opened the Work (e.g. `claude`). Only it can add helpers or request approval |
+| **Work owner** | The bot that opened the Work (e.g. `claude`). Only it can add helpers or request approval. Distinct from the agent's human "Owner" in `plans/agent-platform.md` |
 | **Helper** | A short-lived identity created for this Work (`scout-1 · via claude`). Tombstoned when the Work ends |
 | **Tile** | A participant's live view (screenshot + URL + activity line). Visible while the Work is active |
 | **Item** | A card on the surface (table, list, map, draft, plan, note). Channel-scoped — persists across Works, updated in place |
@@ -92,13 +93,13 @@ CREATE TABLE IF NOT EXISTS work_participants (
   PRIMARY KEY (work_id, user_id)
 );
 
--- Surface items are channel-scoped and persist across runs
+-- Surface items are channel-scoped and persist across Works
 CREATE TABLE IF NOT EXISTS surface_items (
   item_id       TEXT PRIMARY KEY,
   channel_id    TEXT NOT NULL,           -- owned by the channel, not a run
   kind          TEXT NOT NULL,           -- plan|table|list|map|draft|note|gate
   author_id     TEXT NOT NULL,           -- who created it
-  last_work_id  TEXT,                    -- which run last touched it (audit)
+  last_work_id  TEXT,                    -- which Work last touched it (audit)
   last_actor_id TEXT,                    -- which user/bot last touched it
   data_json     TEXT NOT NULL,           -- kind-specific, validated in core/work.js
   version       INTEGER NOT NULL,        -- optimistic concurrency for patches
@@ -107,7 +108,7 @@ CREATE TABLE IF NOT EXISTS surface_items (
 
 CREATE TABLE IF NOT EXISTS work_steps (
   work_id     TEXT NOT NULL,
-  seq         INTEGER NOT NULL,          -- per-run sequence
+  seq         INTEGER NOT NULL,          -- per-Work sequence
   actor_id    TEXT NOT NULL,
   action      TEXT NOT NULL,             -- navigate|read|extract|item.patch|gate.request|gate.resolve|...
   summary     TEXT NOT NULL,             -- one human-readable line
@@ -129,6 +130,9 @@ work_id          TEXT
 Helpers are real `users` rows with roles `['bot','helper']`, so avatars, presence and
 attribution all work. They are **excluded** from `listPublicNonDm` auto-join and from
 `addBotsToPublicChannel`, and they're tombstoned (`left_at`, token revoked) when the Work ends.
+The server sets `via_provider` on any message a helper sends (e.g. `'claude'` for a Claude-backed
+helper), consistent with agent-platform.md's "via" label requirement. The UI renders helpers as
+`scout-1 · via claude` in the Agents sidebar.
 
 ---
 
@@ -136,7 +140,7 @@ attribution all work. They are **excluded** from `listPublicNonDm` auto-join and
 
 | Frame | Who may send | Effect |
 |---|---|---|
-| `work.open` `{channel_id, title, source_msg_id}` | full bot token, channel member | creates a Work, owner participant, milestone message in chat |
+| `work.open` `{channel_id, title, source_msg_id}` | channel member with `reply` tier (full token or channel-scoped token) | creates a Work, owner participant, milestone message in chat |
 | `work.helper_create` `{work_id, handle_hint, display_name, ttl_ms}` | **owner only**, full token | creates helper user + **scoped token**, returns plain token once |
 | `work.tile` `{work_id, url, activity, upload_id?}` | owner or helper of that Work | updates the sender's tile on the surface |
 | `work.item_upsert` `{work_id, item_id?, kind, data, base_version?}` | owner or helper | create/patch a surface item; `channel_id` resolved from the Work; version conflict → `CONFLICT` |
@@ -183,7 +187,9 @@ Inside-out, per CLAUDE.md: migration → core → service (with in-memory repos,
 6. **A scope guard at the dispatch layer (`ChatServer`):** a scoped connection may only send
    `work.tile | work.item_upsert | work.step | work.get | surface.get | hello`, and only for
    its own `work_id`. Everything else (`msg.send`, `channel.join`, `dm.open`, …) gets
-   `FORBIDDEN`.
+   `FORBIDDEN`. Full-token (channel-scoped) connections that send `work.open` also pass through
+   `GovernanceService.checkAgentTier(agentUserId, channelId, 'open_work')` from
+   `plans/agent-platform.md` — an agent below `reply` tier cannot open a Work.
 7. **`work.gate_resolve` rejects any connection whose roles include `bot`**, even a full
    owner token. This is the guardrail that keeps an agent from approving its own gate. It
    lives in the server so changes to agent code can't weaken it.
