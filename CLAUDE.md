@@ -94,7 +94,7 @@ Follow this sequence for every non-trivial change:
 1. Discuss  → talk through the design; consult ICP and ADRs as criteria
 2. Plan     → write a plan in plans/ if the change spans multiple files
 3. ADR      → add to plans/architecture-decisions.md if a significant decision is made
-4. Migrate  → write a numbered migration in scripts/migrate/ if the schema changes
+4. Migrate  → write a numbered migration in migrate/ if the schema changes
 5. Core     → write pure functions in src/core/ if new business rules are needed
 6. Test     → write a failing test (TDD: red first)
 7. Service  → implement the service method to make the test pass
@@ -234,10 +234,10 @@ Every WS handler must:
 
 ## Schema migrations
 
-All schema changes go in `scripts/migrate/` as numbered JS files:
+All schema changes go in `migrate/` as numbered JS files:
 
 ```
-scripts/migrate/
+migrate/
   001-initial-schema.js
   002-add-calls.js
   003-add-webhooks.js
@@ -252,7 +252,7 @@ are skipped.
 > The runner and migration directory are in place. `bun migrate` is wired in `package.json`.
 
 ```js
-// scripts/migrate/002-add-calls.js
+// migrate/002-add-calls.js
 export function run(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS calls ( ... );
@@ -283,5 +283,4 @@ Screen share renegotiation is the highest-risk area — the v1 code has the work
 | `plans/ideal-customer-profile.md` | Who this is for; use as product decision criteria |
 | `plans/architecture-decisions.md` | Significant past decisions; read before revisiting them |
 | `plans/client-architecture.md` | Client MVC design — read before adding any client feature |
-| `plans/event-sourcing.md` | Future: full event sourcing (no code yet) |
 | `plans/archive/` | Fully implemented plans — kept for reference |

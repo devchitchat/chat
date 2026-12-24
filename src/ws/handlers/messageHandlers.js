@@ -121,7 +121,14 @@ export function handleMsgList(ws, msg, ctx) {
     afterSeq: after_seq ?? 0,
     limit: limit ?? 50
   })
-  sendWs(ws, { t: 'msg.list_result', reply_to: msg.id, ok: true, body: { ...result, messages: withRendered(result.messages), channel_id, direction: 'after' } })
+  const afterMsgIds = result.messages.map(m => m.msg_id)
+  const afterReplyCounts = afterMsgIds.length ? messageService.getReplyCountsForMessages({ msgIds: afterMsgIds }) : {}
+  const afterMessages = result.messages.map(m => ({
+    ...m,
+    rendered_text: renderMarkdown(m.text).html,
+    reply_count: afterReplyCounts[m.msg_id] ?? 0,
+  }))
+  sendWs(ws, { t: 'msg.list_result', reply_to: msg.id, ok: true, body: { ...result, messages: afterMessages, channel_id, direction: 'after' } })
 }
 
 export function handleMsgDelete(ws, msg, ctx) {

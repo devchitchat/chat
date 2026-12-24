@@ -7,7 +7,7 @@
  *   bun run migrate --dry    — print pending migrations without applying them
  *   bun run migrate --status — list all migrations and their applied status
  *
- * Migration files live in scripts/migrate/ and must:
+ * Migration files live in migrate/ and must:
  *   - Be named NNN-description.js (e.g. 001-drop-channel-invites.js)
  *   - Export a run(db) function
  *

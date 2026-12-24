@@ -22,25 +22,27 @@
 
 ## Goals
 
-1. A **Work** is a first-class object attached to a channel: a live surface beside the chat
-   with participants, tiles, cards, an approval gate, and an evidence timeline.
-2. An agent can start helper agents that are **scoped to one Work**: they get short-lived
-   tokens, can only write to that Work, and are removed when it closes.
-3. **Approval is enforced by the server, not by agent code.** No bot token, parent or child,
+1. Each channel has a **persistent workspace** (the surface) — a live view alongside chat
+   where items accumulate over time and agents show their work in place.
+2. An agent **run** within the workspace has a lifecycle, helpers, scoped tokens, evidence
+   steps, and gates. Closing a run does not clear the surface; items stay and are updated by
+   future runs.
+3. An agent can start helper agents that are **scoped to one run**: they get short-lived
+   tokens, can only write surface items for their channel, and are removed when the run ends.
+4. **Approval is enforced by the server, not by agent code.** No bot token, parent or child,
    can resolve an approval.
-4. **Evidence is replayable**: every Work step is an append-only event, and the timeline is a
-   projection of those events at step N.
-5. Chat only carries milestones (started / needs approval / done) as compact messages with
-   chips that link into the surface.
-6. Existing bots, cards and receipts keep working unchanged.
+5. **Evidence is replayable**: every run's steps are append-only, and the timeline is a
+   projection of those steps at step N.
+6. Chat only carries run milestones (started / needs approval / done) as compact messages.
+   The gate card lives on the surface; chat is not the approval UI.
+7. Existing bots, cards and receipts keep working unchanged.
 
 ## Non-goals (v1)
 
-- Multiple simultaneous Works per channel in the UI (the model allows it; the UI shows the latest).
-- Live video screencast of helper browsers. v1 tiles are periodic screenshots, and CDP
+- Live video screencast of helper browsers. v1 tiles are periodic screenshots; CDP
   screencast comes later.
 - Helpers in DMs or private channels.
-- Free-form canvas editing by humans (moving/resizing cards). The layout is server-assigned in v1.
+- Free-form canvas editing by humans (moving/resizing cards). Layout is kind-driven in v1.
 
 ---
 
@@ -48,33 +50,34 @@
 
 | Term | Meaning |
 |---|---|
-| **Work** | One job in one channel: `open → running → awaiting_approval → done / failed / cancelled` |
-| **Owner** | The bot that opened the Work (e.g. `claude`). Only it can add helpers or request approval |
-| **Helper** | A short-lived identity created for this Work (`scout-1 · via claude`) |
-| **Tile** | A participant's live view (screenshot + URL + activity line). Same idea as call tiles |
-| **Item** | A card on the surface (table, list, map, draft, plan, note). Updated in place |
-| **Step** | One evidence entry: who, action, target, artifact refs, timestamp. Append-only |
-| **Gate** | An approval request. Resolved only by a human channel member |
+| **Surface** | The persistent workspace for a channel. Always present. Items accumulate across runs. One per channel. |
+| **Run** (a Work) | One agent execution within the channel's surface: `running → awaiting_approval → done / failed / cancelled`. Does not create or destroy the surface. |
+| **Owner** | The bot that started the run (e.g. `claude`). Only it can add helpers or request approval |
+| **Helper** | A short-lived identity created for this run (`scout-1 · via claude`). Tombstoned when the run ends |
+| **Tile** | A participant's live view (screenshot + URL + activity line). Visible while the run is active |
+| **Item** | A card on the surface (table, list, map, draft, plan, note). Channel-scoped — persists across runs, updated in place |
+| **Step** | One evidence entry within a run: who, action, target, artifact refs, timestamp. Append-only |
+| **Gate** | An approval request within a run. Resolved only by a human channel member |
 
 ---
 
 ## Data model (SQLite, migration `migrate/005-work-surface.js`)
 
-Follows the existing numbered migrations (`001`–`004` in `migrate/`). Note: CLAUDE.md says
-`scripts/migrate/`, but the runner and files actually live in `migrate/`; the doc needs fixing.
+Follows the existing numbered migrations (`001`–`004` in `migrate/`).
 
 ```sql
+-- Tracks individual agent runs (not the surface itself — the surface is implicit per channel)
 CREATE TABLE IF NOT EXISTS works (
   work_id        TEXT PRIMARY KEY,
   channel_id     TEXT NOT NULL,
-  owner_user_id  TEXT NOT NULL,          -- the bot that opened it
-  requested_by   TEXT,                   -- human whose message started it
+  owner_user_id  TEXT NOT NULL,          -- the bot that started the run
+  requested_by   TEXT,                   -- human whose message triggered it
   source_msg_id  TEXT,
   title          TEXT NOT NULL,
-  status         TEXT NOT NULL,          -- open|running|awaiting_approval|done|failed|cancelled
+  status         TEXT NOT NULL,          -- running|awaiting_approval|done|failed|cancelled
   created_at     INTEGER NOT NULL,
   closed_at      INTEGER,
-  expires_at     INTEGER NOT NULL        -- hard cap; reaper closes stale Works
+  expires_at     INTEGER NOT NULL        -- hard cap; reaper closes stale runs
 );
 
 CREATE TABLE IF NOT EXISTS work_participants (
@@ -87,20 +90,22 @@ CREATE TABLE IF NOT EXISTS work_participants (
   PRIMARY KEY (work_id, user_id)
 );
 
-CREATE TABLE IF NOT EXISTS work_items (
-  item_id     TEXT PRIMARY KEY,
-  work_id     TEXT NOT NULL,
-  kind        TEXT NOT NULL,             -- plan|table|list|map|draft|note|gate
-  author_id   TEXT NOT NULL,
-  data_json   TEXT NOT NULL,             -- kind-specific, validated in core/work.js
-  layout_json TEXT,                      -- {x,y,w,h}; server-assigned in v1
-  version     INTEGER NOT NULL,          -- optimistic concurrency for patches
-  updated_at  INTEGER NOT NULL
+-- Surface items are channel-scoped and persist across runs
+CREATE TABLE IF NOT EXISTS surface_items (
+  item_id       TEXT PRIMARY KEY,
+  channel_id    TEXT NOT NULL,           -- owned by the channel, not a run
+  kind          TEXT NOT NULL,           -- plan|table|list|map|draft|note|gate
+  author_id     TEXT NOT NULL,           -- who created it
+  last_work_id  TEXT,                    -- which run last touched it (audit)
+  last_actor_id TEXT,                    -- which user/bot last touched it
+  data_json     TEXT NOT NULL,           -- kind-specific, validated in core/work.js
+  version       INTEGER NOT NULL,        -- optimistic concurrency for patches
+  updated_at    INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS work_steps (
   work_id     TEXT NOT NULL,
-  seq         INTEGER NOT NULL,          -- per-Work sequence
+  seq         INTEGER NOT NULL,          -- per-run sequence
   actor_id    TEXT NOT NULL,
   action      TEXT NOT NULL,             -- navigate|read|extract|item.patch|gate.request|gate.resolve|...
   summary     TEXT NOT NULL,             -- one human-readable line
@@ -121,13 +126,7 @@ work_id          TEXT
 
 Helpers are real `users` rows with roles `['bot','helper']`, so avatars, presence and
 attribution all work. They are **excluded** from `listPublicNonDm` auto-join and from
-`addBotsToPublicChannel`, and they're tombstoned (`left_at`, token revoked) when the Work
-closes.
-
-> **Event-sourcing fit:** `work_steps` is append-only, which matches
-> `plans/event-sourcing.md`. Once that pipeline exists, `WorkOpened`, `ItemPatched`,
-> `StepRecorded`, `GateRequested` and `GateResolved` become domain events, and timeline replay
-> is literally "project items as of seq N". v1 doesn't depend on it, but it shouldn't fight it.
+`addBotsToPublicChannel`, and they're tombstoned (`left_at`, token revoked) when the run ends.
 
 ---
 
@@ -135,19 +134,20 @@ closes.
 
 | Frame | Who may send | Effect |
 |---|---|---|
-| `work.open` `{channel_id, title, source_msg_id}` | full bot token, channel member | creates Work, owner participant, milestone message |
+| `work.open` `{channel_id, title, source_msg_id}` | full bot token, channel member | creates a run, owner participant, milestone message in chat |
 | `work.helper_create` `{work_id, handle_hint, display_name, ttl_ms}` | **owner only**, full token | creates helper user + **scoped token**, returns plain token once |
-| `work.tile` `{work_id, url, activity, upload_id?}` | owner or helper of that Work | updates the sender's tile |
-| `work.item_upsert` `{work_id, item_id?, kind, data, base_version?}` | owner or helper | create/patch item; version conflict → `CONFLICT` |
-| `work.step` `{work_id, action, summary, refs}` | owner or helper | appends evidence (server assigns `seq`) |
-| `work.gate_request` `{work_id, question, actions, item_id?}` | **owner only** | status → `awaiting_approval`, milestone message with chip |
+| `work.tile` `{work_id, url, activity, upload_id?}` | owner or helper of that run | updates the sender's tile on the surface |
+| `work.item_upsert` `{work_id, item_id?, kind, data, base_version?}` | owner or helper | create/patch a surface item; `channel_id` resolved from the run; version conflict → `CONFLICT` |
+| `work.step` `{work_id, action, summary, refs}` | owner or helper | appends evidence to the run (server assigns `seq`) |
+| `work.gate_request` `{work_id, question, actions, item_id?}` | **owner only** | status → `awaiting_approval`, gate card appears on surface, milestone in chat |
 | `work.gate_resolve` `{work_id, gate_id, action}` | **human channel member only** | records decision as a step, notifies owner |
-| `work.close` `{work_id, status, summary}` | owner (or reaper / admin) | revokes all helper tokens, tombstones helpers, final milestone |
-| `work.get` / `work.replay` `{work_id, seq?}` | any channel member | `work.get_result` / `work.replay_result`: snapshot, optionally as of `seq` |
+| `work.close` `{work_id, status, summary}` | owner (or reaper / admin) | revokes all helper tokens, tombstones helpers, final milestone in chat. Surface items remain. |
+| `surface.get` `{channel_id}` | any channel member | `surface.get_result`: current surface items for the channel |
+| `work.get` / `work.replay` `{work_id, seq?}` | any channel member | `work.get_result` / `work.replay_result`: run snapshot, optionally as of `seq` |
 
 Broadcast events (past tense, per the repo's `noun.verb` convention) reuse the existing
 `publishChannel` fan-out: `work.opened`, `work.helper_joined`, `work.tile_updated`,
-`work.item_upserted`, `work.step_recorded`, `work.gate_requested`, `work.gate_resolved`,
+`surface.item_upserted`, `work.step_recorded`, `work.gate_requested`, `work.gate_resolved`,
 `work.closed`. Errors use the standard `{ ok: false, error: { code, message } }`.
 
 ---
@@ -156,46 +156,63 @@ Broadcast events (past tense, per the repo's `noun.verb` convention) reuse the e
 
 Inside-out, per CLAUDE.md: migration → core → service (with in-memory repos, TDD) → transport → client.
 
-0. **ADR-008 in `plans/architecture-decisions.md`**: "Work-scoped helper identities and
-   human-only approval gates". It's a significant decision because it introduces a second kind of
-   bot token and a server-enforced rule that bots can never approve.
+0. **ADR-008 in `plans/architecture-decisions.md`**: "Persistent channel workspace with
+   run-scoped helper identities and human-only approval gates". Introduces a second kind of
+   bot token, server-enforced human-only gate resolution, and channel-scoped surface items
+   that outlive individual runs.
 1. **Ports and adapters**: `IWorkRepository` with `SqliteWorkRepository` and
-   `InMemoryWorkRepository`. `WorkService` never touches `bun:sqlite`.
-2. **`src/core/work.js`** (pure, testable like `core/receipt.js`): status transitions,
+   `InMemoryWorkRepository`; `ISurfaceItemRepository` with `SqliteSurfaceItemRepository` and
+   `InMemorySurfaceItemRepository`. Services never touch `bun:sqlite`.
+2. **`src/core/work.js`** (pure, testable like `core/receipt.js`): run status transitions,
    per-kind item validation and size limits, scope checks
    (`canWrite(token, workId)`, `isOwner`, `isHuman`).
-3. **`src/services/WorkService.js`**: open/close, helper creation, item upsert with
-   versioning, step append, gate request/resolve, and a reaper (close Works past
-   `expires_at`, revoke their helpers).
+3. **`src/services/WorkService.js`**: open/close runs, helper creation, surface item upsert
+   with versioning, step append, gate request/resolve, and a reaper (close runs past
+   `expires_at`, revoke their helpers). Item upserts resolve `channel_id` from the run so
+   callers only need `work_id`.
 4. **`BotService`**
    - `_insertToken` takes `{scope, parentTokenId, workId}`.
    - `authenticateToken` returns `scope` and `workId` so `ws.data` carries them.
    - New `createHelper({ownerUserId, workId, ttlMs})`. It refuses if the owner token is
      itself scoped (**helpers can't mint helpers**), caps `ttlMs` (default 30 min, max 2 h),
-     and caps helpers per Work (default 4).
+     and caps helpers per run (default 4).
    - `createBot` / `addBotsToPublicChannel` skip `helper` users.
 5. **`authHandlers.handleHello`**: put `token_scope` and `work_id` on `ws.data`.
 6. **A scope guard at the dispatch layer (`ChatServer`):** a scoped connection may only send
-   `work.tile | work.item_upsert | work.step | work.get | hello`, and only for its own
-   `work_id`. Everything else (`msg.send`, `channel.join`, `dm.open`, …) gets `FORBIDDEN`.
-   This also stops `_autoJoinIfPublic` from ever firing for a helper.
+   `work.tile | work.item_upsert | work.step | work.get | surface.get | hello`, and only for
+   its own `work_id`. Everything else (`msg.send`, `channel.join`, `dm.open`, …) gets
+   `FORBIDDEN`. This also stops `_autoJoinIfPublic` from ever firing for a helper.
 7. **`work.gate_resolve` rejects any connection whose roles include `bot`**, even a full
    owner token. This is the guardrail that keeps an agent from approving its own gate. It
    lives in the server so changes to agent code can't weaken it.
 8. **Uploads:** helpers can upload screenshots for tiles and steps through the existing upload
-   path, limited to the Work's channel and size-capped.
+   path, limited to the run's channel and size-capped.
 9. **Audit:** every helper creation, token revoke and gate decision is recorded as a step.
 
 ## Client changes (chat)
 
-1. A **Chat | Work surface** toggle in the topbar, with a live dot while a Work is running.
-2. **`WorkSurfaceView`** (new): a tiles strip that reuses the `.tile-panel` / tile-grid CSS
-   from calls, an items area, a gate card, and an evidence timeline with scrubbing. Replay
-   calls `work.replay {seq}` and renders that snapshot read-only with a "Back to live" banner.
-3. Chat becomes the right-hand rail while the surface is open. Milestone messages render
-   chips that focus the matching item.
-4. The sidebar "Agents" section shows helpers nested under their owner while the Work is live.
-5. Mobile: the surface becomes a full-screen sheet (like the threads sheet), and tiles
+1. A **Chat | Work surface** toggle in the topbar, always present for every channel. A live
+   dot on the toggle indicates an agent run is currently active.
+2. **`WorkSurfaceView`** (new): a tiles strip (visible only during an active run) that reuses
+   the `.tile-panel` / tile-grid CSS from calls, an items area, a gate card, and an evidence
+   timeline with scrubbing. Replay calls `work.replay {seq}` and renders that snapshot
+   read-only with a "Back to live" banner.
+   **Item layout:** CSS Grid auto-flow. Each item kind has a fixed column span — `plan` = 1
+   col, `table` = 2 col, `map` = 1 col, `draft` = 1 col, `note` = 1 col. Items render in
+   creation order; new items append to the end. No server-side position assignment needed.
+3. When no run is active the surface shows existing items in a read-only state — the
+   accumulated workspace from prior runs. The tiles strip is hidden.
+4. Chat becomes the right-hand rail while the surface is open. Chat-only run milestones
+   (run started / run closed) appear in the rail as compact rows; the gate card lives on the
+   surface, not in chat.
+5. **Thread panel coexistence:** opening a thread reply while in Work surface mode
+   automatically flips the toggle back to Chat mode (normal Chat + Thread panel layout). The
+   run keeps going — only the view changes. The toggle's live dot persists so the user can
+   flip back to the surface at any time.
+6. The sidebar "Agents" section shows helpers nested under their owner while a run is live.
+   Helpers disappear from the sidebar when the run closes (they are tombstoned, not permanent
+   users).
+7. Mobile: the surface becomes a full-screen sheet (like the threads sheet), and tiles
    collapse into a horizontal strip.
 
 ---
@@ -208,10 +225,10 @@ Inside-out, per CLAUDE.md: migration → core → service (with in-memory repos,
 and these changes give the agent a new capability (creating helpers), so they shouldn't be
 made by the agent that will use them.
 
-- **`DevchitchatAdapter`**: send and receive the `work.*` frames. Expose
+- **`DevchitchatAdapter`**: send and receive the `work.*` and `surface.*` frames. Expose
   `openWork`, `createHelper`, `upsertItem`, `step`, `requestGate`, `closeWork`, and
   `onGateResolved`.
-- **`modules/llm`**: decide when a request becomes a Work (an explicit `/work`, or a
+- **`modules/llm`**: decide when a request becomes a run (an explicit `/work`, or a
   heuristic such as multi-step + browsing + external side effects). Map the existing stream
   events onto the surface: `tool_use` → `work.step`; final receipt → `work.close` summary;
   receipt `ask` → `work.gate_request` instead of a card ask.
@@ -224,9 +241,9 @@ made by the agent that will use them.
 
 ### 2. chatopsjs
 
-- Add `createWorkItem({kind, data})`, `workStep({action, summary, refs})` and
+- Add `upsertSurfaceItem({kind, data})`, `workStep({action, summary, refs})` and
   `createGate({question, actions})` alongside `createCardResponse`, so any chatopsjs bot (the
-  agent, q01, future bots) can drive a Work without knowing the frame format.
+  agent, q01, future bots) can drive a run without knowing the frame format.
 - `Adapter` gets optional `work*` methods. Adapters without Work support fall back to today's
   cards, so the Discord/CLI examples keep working.
 
@@ -242,16 +259,16 @@ made by the agent that will use them.
 
 ### 4. q01 / local-agent (optional, later)
 
-Through chatopsjs (2), q01 could open small Works itself, or act as a helper runtime on the M4.
+Through chatopsjs (2), q01 could open small runs itself, or act as a helper runtime on the M4.
 
 ---
 
 ## Security rules (summary)
 
-1. Scoped tokens can only send `work.*` writes for their own Work. The server enforces this
-   at dispatch.
+1. Scoped tokens can only send `work.*` / `surface.*` writes for their own run's channel. The
+   server enforces this at dispatch.
 2. Only a full owner token can create helpers. Scoped tokens can't create more helpers.
-3. Helper TTL is capped (default 30 min, max 2 h) and they're revoked when the Work closes;
+3. Helper TTL is capped (default 30 min, max 2 h) and they're revoked when the run closes;
    the reaper catches the rest.
 4. **Gates can only be resolved by humans.** Any `bot` role is rejected, server-side.
 5. Helpers never auto-join channels, never appear in `listPublicNonDm` fan-out, and never get DMs.
@@ -266,43 +283,43 @@ Through chatopsjs (2), q01 could open small Works itself, or act as a helper run
 
 | Phase | Scope | Proves |
 |---|---|---|
-| **0** | `works`, `work_items`, `work_steps`; `work.open/item_upsert/step/close` for **owner only**; read-only surface + timeline in client | Surface UX with one agent, no new token types |
+| **0** | `works`, `surface_items`, `work_steps`; `work.open/item_upsert/step/close` for **owner only**; surface always visible (read-only when idle) + timeline in client | Persistent surface UX with one agent, no new token types |
 | **1** | Gates: `work.gate_request/resolve`, human-only enforcement, agent maps side effects to gates | The safety model |
-| **2** | Scoped helper tokens + `work.helper_create`, dispatch scope guard, reaper, helper runtime (screenshots) | Multi-agent Work |
-| **3** | Replay (`work.replay {seq}`), chips focusing items, mobile sheet | Evidence as a feature |
+| **2** | Scoped helper tokens + `work.helper_create`, dispatch scope guard, reaper, helper runtime (screenshots) | Multi-agent run |
+| **3** | Replay (`work.replay {seq}`), mobile sheet | Evidence as a feature |
 | **4** | CDP screencast tiles, chatopsjs helpers for other bots, q01 / M4 helpers | Polish + reach |
 
 Phase 0 has value on its own: the agent's tool stream lands on the surface instead of
-growing a card.
+growing a card, and items persist between sessions.
 
 ---
 
 ## Test plan
 
-- `core/work.js` unit tests: transitions, validation, scope predicates (same style as `receipt.js`).
-- `WorkService` with in-memory repositories: open → items → steps → close. Close revokes
-  helper tokens, and the reaper closes expired Works.
+- `core/work.js` unit tests: run status transitions, item validation, scope predicates (same
+  style as `receipt.js`).
+- `WorkService` with in-memory repositories: open run → upsert items → steps → close run.
+  Items remain after close. Close revokes helper tokens. Reaper closes expired runs.
 - Security tests, each must fail:
   - a scoped token sends `msg.send` / `channel.join` / `dm.open`;
-  - a scoped token writes to another Work;
+  - a scoped token writes to a run it doesn't belong to;
   - a scoped token calls `work.helper_create`;
   - **any bot token calls `work.gate_resolve`**;
   - an expired or revoked helper token connects.
 - Replay: snapshot at seq N equals the projection of steps 1…N.
-- Client: Playwright run of the mockup flow against a dev server (open → items → gate →
-  approve → replay).
+- Surface persistence: items upserted in run A are still returned by `surface.get` after run A closes and before run B opens.
+- Client: Playwright run of the mockup flow against a dev server (open run → upsert items → gate → approve → close → verify items persist → open new run → verify items still present).
 
 ---
 
 ## Open questions
 
-1. **Encryption:** `BotCryptoManager` does ECDH/AES-GCM for bots. Should Work items and steps
-   be encrypted like messages, or is Work content server-readable (needed for server-side
-   replay and search)?
+1. **Encryption:** `BotCryptoManager` does ECDH/AES-GCM for bots. Should surface items and
+   run steps be encrypted like messages, or is surface content server-readable (needed for
+   server-side replay and search)?
 2. **Where do helper screenshots live?** The current uploads store with a retention policy, or
-   a Work-scoped store that's purged N days after close?
-3. **Should one Work's evidence be exportable** (zip of steps + screenshots) as the
+   a channel-scoped store that's purged N days after the channel is archived?
+3. **Should a run's evidence be exportable** (zip of steps + screenshots) as the
    "observable evidence" deliverable for clients?
-4. **Concurrency:** one Work per channel in the v1 UI, or a Works list from day one?
-5. **Cost visibility:** should `usageHandlers` / token usage be attributed per Work and per
+4. **Cost visibility:** should `usageHandlers` / token usage be attributed per run and per
    helper and shown on the surface?
