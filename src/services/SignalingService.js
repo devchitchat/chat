@@ -61,7 +61,7 @@ export class SignalingService {
     }
 
     const callId = newId('call')
-    const now = Math.floor(this.nowFn() / 1000)
+    const now = this.nowFn()
     this.calls.set(callId, { call_id: callId, room_id: roomId, created_by_user_id: createdByUserId, topology, peers: new Map() })
     this.signalingRepo?.insertCall({ callId, channelId: roomId, createdByUserId, topology, startedAt: now })
     return { call_id: callId, room_id: roomId, topology }
@@ -71,7 +71,7 @@ export class SignalingService {
     const call = this.calls.get(callId)
     if (!call) throw new ServiceError('NOT_FOUND', 'Call not found')
     const peerId = newId('peer')
-    const now = Math.floor(this.nowFn() / 1000)
+    const now = this.nowFn()
     call.peers.set(peerId, { peer_id: peerId, user_id: userId, display_name: displayName ?? null, joined_at: now })
     this.signalingRepo?.insertParticipant({ callId, userId, peerId, joinedAt: now })
     const peers = Array.from(call.peers.values()).map(p => ({ peer_id: p.peer_id, user_id: p.user_id, display_name: p.display_name }))
@@ -81,7 +81,7 @@ export class SignalingService {
   leaveCall({ callId, peerId }) {
     const call = this.calls.get(callId)
     if (!call) return { removed: false, peers: [], ended: false, room_id: null }
-    const now = Math.floor(this.nowFn() / 1000)
+    const now = this.nowFn()
     this.signalingRepo?.leaveParticipant({ callId, peerId, leftAt: now })
     const removed = call.peers.delete(peerId)
     const peers = Array.from(call.peers.values()).map(p => ({ peer_id: p.peer_id, user_id: p.user_id }))
@@ -97,7 +97,7 @@ export class SignalingService {
   endCall({ callId }) {
     const call = this.calls.get(callId)
     if (!call) return null
-    const now = Math.floor(this.nowFn() / 1000)
+    const now = this.nowFn()
     this.calls.delete(callId)
     this.signalingRepo?.endCall({ callId, endedAt: now })
     return { call_id: call.call_id, room_id: call.room_id, peers: Array.from(call.peers.values()).map(p => ({ peer_id: p.peer_id, user_id: p.user_id })) }

@@ -126,7 +126,7 @@ export const createSchema = (db) => {
       channel_id         TEXT    NOT NULL REFERENCES channels(channel_id),
       created_by_user_id TEXT    NOT NULL REFERENCES users(user_id),
       topology           TEXT    NOT NULL DEFAULT 'mesh',
-      started_at         INTEGER NOT NULL DEFAULT (unixepoch()),
+      started_at         INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
       ended_at           INTEGER
     );
 
@@ -135,7 +135,7 @@ export const createSchema = (db) => {
       call_id   TEXT    NOT NULL REFERENCES calls(call_id),
       user_id   TEXT    NOT NULL REFERENCES users(user_id),
       peer_id   TEXT    NOT NULL,
-      joined_at INTEGER NOT NULL DEFAULT (unixepoch()),
+      joined_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
       left_at   INTEGER
     );
 
@@ -220,5 +220,5 @@ export const initDb = (db) => {
 
   // Close any calls left open by a previous crash or unclean shutdown.
   // Live call state is in-memory; on restart there are no active peers.
-  db.exec(`UPDATE calls SET ended_at = unixepoch() WHERE ended_at IS NULL`)
+  db.exec(`UPDATE calls SET ended_at = (unixepoch() * 1000) WHERE ended_at IS NULL`)
 }
