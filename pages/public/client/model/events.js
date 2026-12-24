@@ -43,6 +43,7 @@ export const CHANNEL_META_UPDATED  = 'channel-meta-updated'   // { channelId, na
 // ── Unread / mentions ─────────────────────────────────────────────────────────
 export const MENTIONS_UPDATED      = 'mentions-updated'       // { mentionedChannels, urgentChannels }
 export const DMS_UPDATED           = 'dms-updated'            // { dmUnread }
+export const UNREAD_UPDATED        = 'unread-updated'         // { channelUnread }
 
 // ── Call ──────────────────────────────────────────────────────────────────────
 export const CALL_CHANGED          = 'call-changed'           // { call }

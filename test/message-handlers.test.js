@@ -37,3 +37,20 @@ test('handleMsgSend includes raw text alongside rendered_text', () => {
 
   expect(published.body.text).toBe(rawText)
 })
+
+test('handleMsgSend notifies channel activity for a top-level message', () => {
+  const calls = []
+  const ctx = makeCtx({ notifyChannelActivity: (args) => calls.push(args) })
+  handleMsgSend(ws, { id: 'msg1', body: { channel_id: 'c1', text: 'hello', client_msg_id: 'cm1' } }, ctx)
+  expect(calls).toEqual([{ channelId: 'c1', senderId: 'u1', msgId: 'm_1', seq: 1, ts: 1000 }])
+})
+
+test('handleMsgSend does not notify channel activity for thread replies', () => {
+  const calls = []
+  const ctx = makeCtx({
+    messageService: { sendMessage: () => ({ msg_id: 'm_2', seq: 2, ts: 2000, priority: false, attachments: [], parent_msg_id: 'm_1' }) },
+    notifyChannelActivity: (args) => calls.push(args),
+  })
+  handleMsgSend(ws, { id: 'msg2', body: { channel_id: 'c1', text: 'reply', client_msg_id: 'cm2', parent_msg_id: 'm_1' } }, ctx)
+  expect(calls).toEqual([])
+})

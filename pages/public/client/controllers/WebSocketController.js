@@ -125,6 +125,12 @@ export class WebSocketController {
       }
     })
 
+    // A new message in one of the user's channels, possibly one this socket isn't
+    // subscribed to. Drives the bold "unread" channel name in the sidebar.
+    ws.on('channel.activity', ({ channel_id, user_id }) => {
+      model.noteChannelActivity({ channelId: channel_id, userId: user_id })
+    })
+
     ws.on('msg.event', (body) => {
       const channelId = body.channel_id
       if (!channelId) return

@@ -202,10 +202,17 @@ export class MessageListView {
               card,
             }
             const ctx = {
-              userId:         model.userId,
-              userHandle:     model.userHandle,
-              knownHandles:   model.knownHandles,
-              getAvatar:      uid => model.getMemberAvatar(uid),
+              userId:           model.userId,
+              userHandle:       model.userHandle,
+              knownHandles:     model.knownHandles,
+              getAvatar:        uid => model.getMemberAvatar(uid),
+              channelId:      this.#channelId,
+              getHandle:      uid => model.members.find(m => m.user_id === uid)?.handle
+                                  ?? model.bots.find(b => b.user_id === uid)?.handle
+                                  ?? null,
+              getDisplayName: uid => model.members.find(m => m.user_id === uid)?.display_name
+                                  ?? model.bots.find(b => b.user_id === uid)?.display_name
+                                  ?? uid,
               channelId:      this.#channelId,
               getHandle:      uid => model.members.find(m => m.user_id === uid)?.handle
                                   ?? model.bots.find(b => b.user_id === uid)?.handle
@@ -305,10 +312,10 @@ export class MessageListView {
     }
 
     const ctx = {
-      userId:         this.#model.userId,
-      userHandle:     this.#model.userHandle,
-      knownHandles:   this.#model.knownHandles,
-      getAvatar:      uid => this.#model.getMemberAvatar(uid),
+      userId:           this.#model.userId,
+      userHandle:       this.#model.userHandle,
+      knownHandles:     this.#model.knownHandles,
+      getAvatar:        uid => this.#model.getMemberAvatar(uid),
       channelId,
       getHandle:      uid => this.#model.members.find(m => m.user_id === uid)?.handle
                           ?? this.#model.bots.find(b => b.user_id === uid)?.handle

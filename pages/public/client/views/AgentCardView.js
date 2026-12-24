@@ -572,6 +572,7 @@ export function updateAgentCard(article, message, {
 } = {}) {
   const card = message.card ?? {}
   const msgId = message.msg_id ?? article.dataset.msgId ?? ''
+  const msgId = message.msg_id ?? article.dataset.msgId ?? ''
 
   article.dataset.cardStatus = card.status ?? 'thinking'
   if (message.edited_at) article.dataset.editedAt = message.edited_at
@@ -614,6 +615,7 @@ export function updateAgentCard(article, message, {
   }
 
   if (isActive(card.status)) {
+    const spinnerEl = cardEl.querySelector('.agent-card-spinner')
     const spinnerEl = cardEl.querySelector('.agent-card-spinner')
     if (spinnerEl) startSpinner(article, spinnerEl)
   }
