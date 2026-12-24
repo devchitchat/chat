@@ -3,23 +3,6 @@
  */
 import { renderMarkdown } from '../../markdown.js'
 
-/**
- * Auto-join a public channel on first message send if the user is not yet a member.
- * This is transport-layer orchestration: the service checks membership, and the
- * handler publishes the join event.
- */
-function _autoJoinIfPublic(ws, channelId, ctx) {
-  const { channelService, publishChannel } = ctx
-  const channel = channelService?.getChannel(channelId)
-  if (channelService && channel && channel.visibility === 'public' && channel.kind !== 'dm' && !channelService.isMember(channelId, ws.data.userId)) {
-    channelService.joinChannel({ channelId, userId: ws.data.userId })
-    publishChannel(channelId, {
-      t: 'channel.joined', ok: true,
-      body: { channel_id: channelId, user_id: ws.data.userId, display_name: ws.data.displayName, auto_joined: true }
-    })
-  }
-}
-
 export function handleMsgSend(ws, msg, ctx) {
   const { channelService, messageService, deliveryService, sendWs, publishChannel, dispatchMentions } = ctx
   const { channel_id, text, client_msg_id, priority, attachments, parent_msg_id, card } = msg.body || {}
@@ -32,7 +15,13 @@ export function handleMsgSend(ws, msg, ctx) {
   }
 
   // Auto-join public channels on first message send
-  _autoJoinIfPublic(ws, channel_id, ctx)
+  const autoJoined = channelService?.autoJoinIfPublic({ channelId: channel_id, userId: ws.data.userId })
+  if (autoJoined) {
+    publishChannel(channel_id, {
+      t: 'channel.joined', ok: true,
+      body: { channel_id, user_id: ws.data.userId, display_name: ws.data.displayName, auto_joined: true }
+    })
+  }
 
   const result = messageService.sendMessage({
     channelId: channel_id, userId: ws.data.userId, text, clientMsgId: client_msg_id, priority,

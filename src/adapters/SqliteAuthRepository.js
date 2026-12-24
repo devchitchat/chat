@@ -84,7 +84,7 @@ export class SqliteAuthRepository {
 
   listBotUserIds() {
     return this.db.prepare(
-      `SELECT user_id FROM users WHERE roles_json LIKE '%"bot"%'`
+      `SELECT user_id FROM users WHERE roles_json LIKE '%"bot"%' AND roles_json NOT LIKE '%"helper"%'`
     ).all().map(r => r.user_id)
   }
 

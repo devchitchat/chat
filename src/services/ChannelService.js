@@ -59,6 +59,19 @@ export class ChannelService {
     return !!member && !member.left_at && !member.banned_at
   }
 
+  /**
+   * Join a public channel on first access if the user is not yet a member.
+   * Returns true if the user was joined, false if no action was taken.
+   * Callers are responsible for publishing the channel.joined event.
+   */
+  autoJoinIfPublic({ channelId, userId }) {
+    const channel = this.channelRepo.findById({ channelId })
+    if (!channel || channel.deleted_at || channel.visibility !== 'public' || channel.kind === 'dm') return false
+    if (this.isMember(channelId, userId)) return false
+    this.channelRepo.upsertMembership({ channelId, userId, role: 'member', now: this.nowFn() })
+    return true
+  }
+
   canAccessChannel(channelId, userId, roles = []) {
     if (roles.includes('admin')) return true
     const channel = this.getChannel(channelId)
