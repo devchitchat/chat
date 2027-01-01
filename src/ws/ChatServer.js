@@ -1,6 +1,7 @@
 import { ServiceError } from '../util/errors.js'
 import { newId } from '../util/ids.js'
 import { randomToken } from '../util/crypto.js'
+import { renderMarkdown } from '../markdown.js'
 import { AuthService } from '../services/AuthService.js'
 import { ChannelService } from '../services/ChannelService.js'
 import { MessageService } from '../services/MessageService.js'
@@ -25,6 +26,7 @@ import { handleRtcCallCreate, handleRtcJoin, handleRtcOffer, handleRtcAnswer, ha
 import { handlePushSubscribe, handlePushUnsubscribe } from './handlers/pushHandlers.js'
 import { handleReactionAdd, handleReactionRemove } from './handlers/reactionHandlers.js'
 import { handleUsageReport } from './handlers/usageHandlers.js'
+import { handleWorkOpen, handleWorkHelperCreate, handleWorkItemUpsert, handleWorkStep, handleWorkClose, handleSurfaceGet, handleWorkGet, handleWorkGateRequest, handleWorkGateResolve, handleWorkReplay } from './handlers/workHandlers.js'
 import { WebPushService } from '../services/WebPushService.js'
 import { SqlitePushRepository } from '../adapters/SqlitePushRepository.js'
 import { SqliteReactionRepository } from '../adapters/SqliteReactionRepository.js'
@@ -33,6 +35,9 @@ import { SqliteTokenUsageRepository } from '../adapters/SqliteTokenUsageReposito
 import { TokenUsageService } from '../services/TokenUsageService.js'
 import { SecretModeService } from '../services/SecretModeService.js'
 import { SqlitePublicKeyRepository } from '../adapters/SqlitePublicKeyRepository.js'
+import { WorkService } from '../services/WorkService.js'
+import { SqliteWorkRepository } from '../adapters/SqliteWorkRepository.js'
+import { SqliteSurfaceItemRepository } from '../adapters/SqliteSurfaceItemRepository.js'
 
 /**
  * ChatServer — Bun native WebSocket implementation.
@@ -55,6 +60,8 @@ import { SqlitePublicKeyRepository } from '../adapters/SqlitePublicKeyRepository
  * The `websocket` property is passed directly to Bun.serve({ websocket }).
  */
 export class ChatServer {
+  #channelListeners = new Map()  // channelId → Set<callback>
+
   constructor({ db, logger }) {
     this.db = db
     this.logger = logger
@@ -85,6 +92,15 @@ export class ChatServer {
       messageRepo,
       publicKeyRepo: new SqlitePublicKeyRepository({ db }),
     })
+    this.workService = new WorkService({
+      workRepo:        new SqliteWorkRepository({ db }),
+      surfaceItemRepo: new SqliteSurfaceItemRepository({ db }),
+      messageService:  null,  // set below after messageService is wired
+    })
+    // Give WorkService access to MessageService for milestone chat messages
+    this.workService.messageService = this.messageService
+    // Give WorkService access to BotService for helper creation and token revocation
+    this.workService.botService = this.botService
     this.pushService      = new WebPushService({
       vapidPublicKey:  process.env.VAPID_PUBLIC_KEY  ?? null,
       vapidPrivateKey: process.env.VAPID_PRIVATE_KEY ?? null,
@@ -99,6 +115,9 @@ export class ChatServer {
 
     this.signalingService.onEvent(event => this.#handleSignalingEvent(event))
 
+    // Reaper: close Works that have passed their expires_at every 60 seconds
+    this._reaperInterval = setInterval(() => this.workService.reapExpiredWorks(), 60_000)
+
     this.#ensureBootstrap()
 
     // Expose as a plain object for Bun.serve({ websocket })
@@ -112,6 +131,53 @@ export class ChatServer {
   /** Public API — send a payload to every authenticated connected client */
   broadcastToAll(payload) {
     this.#broadcastToAll(payload)
+  }
+
+  /**
+   * Publish a just-sent message to channel subscribers, notify sidebar,
+   * advance delivery tracking, and dispatch any @mentions.
+   * Called by both the WS msg.send handler and the MCP send_message tool
+   * so that live delivery happens regardless of which transport sent the message.
+   */
+  deliverMessage({ channelId, userId, displayName, result, text }) {
+    const channel = this.channelService.getChannel(channelId)
+    const renderedText = text?.trim() ? renderMarkdown(text).html : ''
+    const eventBody = {
+      msg_id:            result.msg_id,
+      channel_id:        channelId,
+      channel_kind:      channel?.kind ?? null,
+      seq:               result.seq,
+      user_id:           userId,
+      user_display_name: displayName,
+      ts:                result.ts,
+      text,
+      rendered_text:     renderedText,
+      priority:          result.priority,
+      attachments:       result.attachments ?? [],
+      parent_msg_id:     result.parent_msg_id ?? null,
+      ...(result.card ? { card: result.card } : {}),
+    }
+
+    this.#publishChannel(channelId, { t: 'msg.event', ok: true, body: eventBody })
+
+    if (!result.parent_msg_id) {
+      this.notifyChannelActivity({ channelId, senderId: userId, msgId: result.msg_id, seq: result.seq, ts: result.ts })
+    }
+
+    if (result.parent_msg_id) {
+      this.#publishChannel(channelId, {
+        t: 'thread.reply_event', ok: true,
+        body: { parent_msg_id: result.parent_msg_id, channel_id: channelId, reply: eventBody },
+      })
+    }
+
+    this.deliveryService.advance({ channelId, userId, afterSeq: result.seq })
+    this.#dispatchMentions({ channelId, senderId: userId, text, msgId: result.msg_id, seq: result.seq, priority: result.priority })
+  }
+
+  /** Publish an event payload to a channel's subscribers (WS clients + MCP SSE streams). */
+  publishChannelEvent(channelId, payload) {
+    this.#publishChannel(channelId, payload)
   }
 
   /**
@@ -135,7 +201,7 @@ export class ChatServer {
     const userId       = ws.data?.userId      ?? null
     const sessionId    = ws.data?.sessionId   ?? null
     const displayName  = ws.data?.displayName ?? null
-    ws.data = { connectionId, userId, sessionId, displayName, peerId: null, callId: null }
+    ws.data = { connectionId, userId, sessionId, displayName, peerId: null, callId: null, roles: [], tokenScope: null, tokenWorkId: null }
     if (userId) {
       ws.subscribe(`user:${userId}`)
       this.presenceService.addConnection(connectionId, userId)
@@ -161,6 +227,15 @@ export class ChatServer {
     if (!isAuthed && !['hello', 'auth.invite_redeem', 'auth.signin'].includes(msg.t)) {
       this.#sendWs(ws, { t: 'error', ok: false, reply_to: msg.id, body: { code: 'AUTH_REQUIRED', message: 'Authenticate first' } })
       return
+    }
+
+    // Scope guard: scoped helper tokens may only send work-surface frames
+    if (ws.data.tokenScope) {
+      const SCOPED_ALLOWED = new Set(['hello', 'work.item_upsert', 'work.step', 'work.close', 'work.get', 'surface.get'])
+      if (!SCOPED_ALLOWED.has(msg.t)) {
+        this.#sendWs(ws, { t: 'error', ok: false, reply_to: msg.id, body: { code: 'FORBIDDEN', message: 'Scoped tokens may only send work surface frames' } })
+        return
+      }
     }
 
     try {
@@ -269,6 +344,17 @@ export class ChatServer {
       case 'reaction.remove':            return handleReactionRemove(ws, msg, ctx)
       // Usage reporting
       case 'usage.report':               return handleUsageReport(ws, msg, ctx)
+      // Work surface
+      case 'work.open':                  return handleWorkOpen(ws, msg, ctx)
+      case 'work.helper_create':         return handleWorkHelperCreate(ws, msg, ctx)
+      case 'work.item_upsert':           return handleWorkItemUpsert(ws, msg, ctx)
+      case 'work.step':                  return handleWorkStep(ws, msg, ctx)
+      case 'work.close':                 return handleWorkClose(ws, msg, ctx)
+      case 'surface.get':                return handleSurfaceGet(ws, msg, ctx)
+      case 'work.get':                   return handleWorkGet(ws, msg, ctx)
+      case 'work.gate_request':          return handleWorkGateRequest(ws, msg, ctx)
+      case 'work.gate_resolve':          return handleWorkGateResolve(ws, msg, ctx)
+      case 'work.replay':                return handleWorkReplay(ws, msg, ctx)
       default:
         this.#sendWs(ws, { t: 'error', ok: false, reply_to: msg.id, body: { code: 'BAD_REQUEST', message: 'Unknown message type' } })
     }
@@ -294,6 +380,7 @@ export class ChatServer {
       reactionService:     this.reactionService,
       tokenUsageService:   this.tokenUsageService,
       secretModeService:   this.secretModeService,
+      workService:         this.workService,
       // Connection state (mutable references)
       connections:         this.connections,
       peerConnections:     this.peerConnections,
@@ -311,6 +398,8 @@ export class ChatServer {
       sendDigest:                (ws, uid, ts)      => this.#sendDigest(ws, uid, ts),
       dispatchMentions:          (args)             => this.#dispatchMentions(args),
       notifyChannelActivity:     (args)             => this.notifyChannelActivity(args),
+      deliverMessage:            (args)             => this.deliverMessage(args),
+      publishChannelEvent:       (chId, p)          => this.publishChannelEvent(chId, p),
       getIceServers:             ()                 => this.#getIceServers(),
       attachUser:                (ws, user, sid)    => this.#attachUser(ws, user, sid),
     }
@@ -394,8 +483,21 @@ export class ChatServer {
 
   // ── Broadcasting helpers ───────────────────────────────────────────────────
 
+  /**
+   * Subscribe to channel events (e.g. from MCP SSE connections).
+   * Returns an unsubscribe function.
+   */
+  subscribeChannelEvents(channelId, callback) {
+    if (!this.#channelListeners.has(channelId)) {
+      this.#channelListeners.set(channelId, new Set())
+    }
+    this.#channelListeners.get(channelId).add(callback)
+    return () => this.#channelListeners.get(channelId)?.delete(callback)
+  }
+
   #publishChannel(channelId, payload) {
     this.server?.publish(`channel:${channelId}`, JSON.stringify(payload))
+    this.#channelListeners.get(channelId)?.forEach(cb => cb(payload))
   }
 
   #publishCall(callId, payload) {
@@ -467,9 +569,10 @@ export class ChatServer {
 
   #attachUser(ws, user, sessionId) {
     const alreadyAttached = ws.data.userId === user.user_id
-    ws.data.userId    = user.user_id
-    ws.data.sessionId = sessionId
+    ws.data.userId      = user.user_id
+    ws.data.sessionId   = sessionId
     ws.data.displayName = user.display_name
+    ws.data.roles       = user.roles ?? []
     if (!alreadyAttached) {
       ws.subscribe(`user:${user.user_id}`)
       this.presenceService.addConnection(ws.data.connectionId, user.user_id)

@@ -67,8 +67,12 @@ export class MessageListView {
     m.addEventListener(Ev.MESSAGES_PREPENDED,  e => this.#onMessagesPrepended(e.detail))
     m.addEventListener(Ev.LOADING_MORE_CHANGED, e => this.#onLoadingMoreChanged(e.detail))
     m.addEventListener(Ev.MEMBERS_UPDATED,     () => this.#reapplyMentions())
-    m.addEventListener(Ev.THREAD_REPLY_ADDED,  e => this.#onThreadReplyAdded(e.detail))
+    m.addEventListener(Ev.REPLY_COUNT_UPDATED, e => {
+      const article = this.#el.querySelector(`[data-msg-id="${e.detail.msgId}"]`)
+      if (article) _updateReplyCountLink(article, e.detail.count)
+    })
     m.addEventListener(Ev.PROFILE_UPDATED,     e => this.#onProfileUpdated(e.detail))
+    m.addEventListener(Ev.COMPOSE_OVERLAY_CHANGED, e => { if (this.#el) this.#el.hidden = e.detail.open })
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -132,11 +136,10 @@ export class MessageListView {
         _addHoverToolbar(article, userId)
       }
 
-      // "View N replies" link
-      if (!article.querySelector('.thread-replies-link')) {
-        const replyCount = parseInt(article.dataset.replyCount ?? '0', 10)
-        if (replyCount > 0) _addThreadRepliesLink(article)
-      }
+      // Seed model from SSR data-reply-count — fires REPLY_COUNT_UPDATED which
+      // renders the link via the event listener (idempotent, handles 0 correctly).
+      const replyCount = parseInt(article.dataset.replyCount ?? '0', 10)
+      this.#model.setReplyCount(article.dataset.msgId, replyCount)
 
       // Inline rendering (@mentions, URLs) on server-rendered text
       const textEl = article.querySelector('.message-text')
@@ -282,6 +285,7 @@ export class MessageListView {
     // detached the sentinel, so the rebuilt list went nowhere and the channel
     // showed up empty.
     this.#hydrateExisting()
+    this.#reapplyMentions()
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         this.#el.scrollTop = this.#el.scrollHeight
@@ -323,6 +327,7 @@ export class MessageListView {
       getDisplayName: uid => this.#model.members.find(m => m.user_id === uid)?.display_name
                           ?? this.#model.bots.find(b => b.user_id === uid)?.display_name
                           ?? uid,
+      isBot:          uid => this.#model.bots.some(b => b.user_id === uid),
     }
     let article
     if (message.msg_type === 'system') {
@@ -353,7 +358,9 @@ export class MessageListView {
       getDisplayName: uid => this.#model.members.find(m => m.user_id === uid)?.display_name
                           ?? this.#model.bots.find(b => b.user_id === uid)?.display_name
                           ?? uid,
+      isBot:          uid => this.#model.bots.some(b => b.user_id === uid),
     }
+    if (message.reply_count !== undefined) this.#model.setReplyCount(message.msg_id, message.reply_count)
     if (message.card) {
       updateAgentCard(article, message, ctx)
     } else if (!article.dataset.cardStatus) {
@@ -372,14 +379,6 @@ export class MessageListView {
     for (const el of this.#el.querySelectorAll(`[data-avatar-user="${CSS.escape(userId)}"]`)) {
       applyAvatarToEl(el, avatarData, display_name ?? '')
     }
-  }
-
-  #onThreadReplyAdded({ parentMsgId }) {
-    const article = this.#el.querySelector(`[data-msg-id="${parentMsgId}"]`)
-    if (!article) return
-    const count = parseInt(article.dataset.replyCount ?? '0', 10) + 1
-    article.dataset.replyCount = String(count)
-    _updateReplyCountLink(article, count)
   }
 
   #onReactionsUpdated({ msgId, channelId, reactions }) {
@@ -423,6 +422,16 @@ export class MessageListView {
     for (const textEl of this.#el.querySelectorAll('.message-text')) {
       applyInlineRenderingToTextNodes(textEl, { userHandle, knownHandles })
     }
+    // Stamp agent pills on any handle that belongs to a bot — covers SSR messages
+    // and messages that rendered before bot.list_result arrived.
+    const botIds = new Set(this.#model.bots.map(b => b.user_id))
+    for (const handle of this.#el.querySelectorAll('.message-handle[data-user-id]')) {
+      const uid = handle.dataset.userId
+      const haspill = !!handle.querySelector('.agent-pill')
+      if (botIds.has(uid) && !haspill) {
+        handle.insertAdjacentHTML('beforeend', ' <span class="agent-pill">Agent</span>')
+      }
+    }
   }
 }
 
@@ -454,13 +463,12 @@ function _buildMessageFragment(msgs, model) {
       getDisplayName: uid => model.members.find(m => m.user_id === uid)?.display_name
                           ?? model.bots.find(b => b.user_id === uid)?.display_name
                           ?? uid,
+      isBot:          uid => model.bots.some(b => b.user_id === uid),
     }
     const article = msg.card ? makeAgentCardEl(msg, ctx) : makeMessageEl(msg, ctx)
     _postProcess(article, msg.reactions ?? [], msg.msg_id)
-    if ((msg.reply_count ?? 0) > 0) {
-      article.dataset.replyCount = String(msg.reply_count)
-      _updateReplyCountLink(article, msg.reply_count)
-    }
+    const replyCount = model.getReplyCount(msg.msg_id)
+    if (replyCount > 0) _updateReplyCountLink(article, replyCount)
     fragment.appendChild(article)
     prevDate = dateKey
   }
@@ -542,20 +550,6 @@ function _addHoverToolbar(article, userId) {
   renderQuickPicksSlot(quickPicks)
 }
 
-function _addThreadRepliesLink(article) {
-  const replyCount = parseInt(article.dataset.replyCount ?? '0', 10)
-  if (replyCount <= 0) return
-  const msgId = article.dataset.msgId
-  const link  = document.createElement('a')
-  link.className   = 'thread-replies-link'
-  link.href        = '#'
-  link.dataset.msgId = msgId
-  link.textContent = `View ${replyCount} ${replyCount === 1 ? 'reply' : 'replies'}`
-  const reactionBar = article.querySelector('.reaction-bar')
-  if (reactionBar) article.insertBefore(link, reactionBar)
-  else article.appendChild(link)
-}
-
 /**
  * Apply a message update (edit) to an article element.
  */
@@ -581,10 +575,6 @@ function _applyMessageUpdate(article, message, { userHandle, knownHandles } = {}
       span.textContent = '(edited)'
       timeEl.appendChild(span)
     }
-  }
-  if (message.reply_count !== undefined) {
-    article.dataset.replyCount = String(message.reply_count)
-    _updateReplyCountLink(article, message.reply_count)
   }
 }
 

@@ -1,0 +1,36 @@
+<section class="auth-device">
+  <h1 class="auth-device-title">Authorize access</h1>
+
+  {{#if error}}
+  <div class="alert alert-error" role="alert">{{error}}</div>
+  {{/if}}
+
+  {{#if request}}
+  <div class="auth-device-card">
+    <p class="auth-device-client">
+      <strong>{{request.client_name}}</strong> is requesting access to devchitchat.
+    </p>
+    <p class="auth-device-identity">
+      You are signed in as <strong>@{{user.handle}}</strong>.
+      Approving will create a bot account that can send messages and participate in Work sessions on your server.
+    </p>
+    <form method="POST" action="{{base}}/auth/device" class="auth-device-form">
+      <input type="hidden" name="user_code" value="{{userCode}}">
+      <div class="auth-device-actions">
+        <button type="submit" name="action" value="approve" class="btn-primary">Approve</button>
+        <button type="submit" name="action" value="deny"    class="btn-danger">Deny</button>
+      </div>
+    </form>
+  </div>
+  {{else}}
+  <div class="auth-device-enter">
+    <p>Enter the code shown by your agent:</p>
+    <form method="GET" action="{{base}}/auth/device" class="auth-device-code-form">
+      <input type="text" name="code" value="{{userCode}}" placeholder="XXXX-XXXX"
+        autocomplete="off" autocapitalize="characters" spellcheck="false"
+        class="auth-device-code-input" maxlength="9" required>
+      <button type="submit" class="btn-primary">Continue</button>
+    </form>
+  </div>
+  {{/if}}
+</section>

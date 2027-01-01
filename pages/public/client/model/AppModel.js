@@ -64,6 +64,19 @@ export class AppModel extends EventTarget {
   // ── Avatars ───────────────────────────────────────────────────────────────────
   #avatars = new Map()  // userId → { avatar_initials, avatar_color, avatar_url }
 
+  // ── Work surface ─────────────────────────────────────────────────────────────
+  #activeWorks  = new Map()  // channelId → work record (null when idle)
+  #surfaceItems = new Map()  // channelId → Item[]
+  #workSteps    = new Map()  // workId    → Step[]
+  #replayState  = null       // null = live; { workId, seq, totalSteps, steps, items } = replay
+
+  // ── UI overlay state ─────────────────────────────────────────────────────────
+  #composeOverlayOpen  = false
+  #activitySheetOpen   = false
+
+  // ── Reply counts ─────────────────────────────────────────────────────────────
+  #replyCounts = new Map()  // msg_id → number
+
   // ── Crypto ───────────────────────────────────────────────────────────────────
   cryptoManager = null  // CryptoManager instance, set by app.js after init
 
@@ -440,6 +453,60 @@ export class AppModel extends EventTarget {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
+  // Membership / session
+  // ─────────────────────────────────────────────────────────────────────────
+
+  setMembership(channelId, isMember) {
+    if (channelId === this.#currentChannelId) {
+      this.#currentChannelMeta = { ...this.#currentChannelMeta, isMember }
+    }
+    this.#dispatch(Ev.MEMBERSHIP_CHANGED, { channelId, isMember })
+  }
+
+  setSessionEnded(channelId) {
+    if (channelId === this.#currentChannelId) {
+      this.#currentChannelMeta = { ...this.#currentChannelMeta, isSessionEnded: true }
+    }
+    this.#dispatch(Ev.SESSION_ENDED, { channelId })
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Compose overlay
+  // ─────────────────────────────────────────────────────────────────────────
+
+  get composeOverlayOpen() { return this.#composeOverlayOpen }
+
+  setComposeOverlayOpen(open) {
+    this.#composeOverlayOpen = open
+    this.#dispatch(Ev.COMPOSE_OVERLAY_CHANGED, { open })
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Activity sheet
+  // ─────────────────────────────────────────────────────────────────────────
+
+  get activitySheetOpen() { return this.#activitySheetOpen }
+
+  setActivitySheetOpen(open) {
+    this.#activitySheetOpen = open
+    this.#dispatch(Ev.ACTIVITY_SHEET_CHANGED, { open })
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Reply counts
+  // ─────────────────────────────────────────────────────────────────────────
+
+  getReplyCount(msgId) {
+    return this.#replyCounts.get(msgId) ?? 0
+  }
+
+  setReplyCount(msgId, count) {
+    if (!msgId || this.#replyCounts.get(msgId) === count) return
+    this.#replyCounts.set(msgId, count)
+    this.#dispatch(Ev.REPLY_COUNT_UPDATED, { msgId, count })
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
   // Activity feed
   // ─────────────────────────────────────────────────────────────────────────
 
@@ -448,11 +515,13 @@ export class AppModel extends EventTarget {
   addActivityItem(item) {
     this.#activityItems = [item, ...this.#activityItems].slice(0, 100)
     this.#dispatch('activity-item-added', { item, items: this.#activityItems })
+    this.#dispatch(Ev.UNREAD_ACTIVITY_CHANGED, { hasUnread: true })
   }
 
   markActivityRead() {
     this.#activityItems = this.#activityItems.map(i => ({ ...i, unread: false }))
     this.#dispatch('activity-read', {})
+    this.#dispatch(Ev.UNREAD_ACTIVITY_CHANGED, { hasUnread: false })
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -533,6 +602,72 @@ export class AppModel extends EventTarget {
   updateMemberProfile({ user_id, avatar_initials, avatar_color, avatar_url, display_name }) {
     this.#avatars.set(user_id, { avatar_initials: avatar_initials ?? null, avatar_color: avatar_color ?? null, avatar_url: avatar_url ?? null })
     this.#dispatch(Ev.PROFILE_UPDATED, { userId: user_id, avatar_initials, avatar_color, avatar_url, display_name })
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Work surface
+  // ─────────────────────────────────────────────────────────────────────────
+
+  getActiveWork(channelId) { return this.#activeWorks.get(channelId) ?? null }
+  getSurfaceItems(channelId) { return this.#surfaceItems.get(channelId) ?? [] }
+  getWorkSteps(workId) { return this.#workSteps.get(workId) ?? [] }
+
+  setActiveWork(channelId, work) {
+    this.#activeWorks.set(channelId, work)
+    this.#dispatch(Ev.WORK_OPENED, { channelId, work })
+  }
+
+  clearActiveWork(channelId, workId, status) {
+    this.#activeWorks.delete(channelId)
+    this.#dispatch(Ev.WORK_CLOSED, { channelId, workId, status })
+  }
+
+  setSurfaceItems(channelId, items) {
+    this.#surfaceItems.set(channelId, items)
+    this.#dispatch(Ev.SURFACE_LOADED, { channelId, items })
+  }
+
+  upsertSurfaceItem(channelId, item) {
+    const items = this.#surfaceItems.get(channelId) ?? []
+    const idx = items.findIndex(i => i.item_id === item.item_id)
+    if (idx >= 0) items[idx] = item
+    else items.push(item)
+    this.#surfaceItems.set(channelId, items)
+    this.#dispatch(Ev.SURFACE_ITEM_UPSERTED, { channelId, item })
+  }
+
+  addWorkStep(workId, step) {
+    const steps = this.#workSteps.get(workId) ?? []
+    steps.push(step)
+    this.#workSteps.set(workId, steps)
+    this.#dispatch(Ev.WORK_STEP_RECORDED, { workId, step })
+  }
+
+  noteGateRequested(channelId, workId, { gate_id, question, actions }) {
+    // Update active work status to reflect awaiting_approval
+    const work = this.#activeWorks.get(channelId)
+    if (work) { work.status = 'awaiting_approval'; this.#activeWorks.set(channelId, work) }
+    this.#dispatch(Ev.WORK_GATE_REQUESTED, { channelId, workId, gateId: gate_id, question, actions })
+  }
+
+  noteGateResolved(channelId, workId, { gate_id, action, resolved_by }) {
+    // Update active work status back to running
+    const work = this.#activeWorks.get(channelId)
+    if (work) { work.status = 'running'; this.#activeWorks.set(channelId, work) }
+    this.#dispatch(Ev.WORK_GATE_RESOLVED, { channelId, workId, gateId: gate_id, action, resolvedBy: resolved_by })
+  }
+
+  get replayState()  { return this.#replayState }
+  get isReplaying()  { return this.#replayState !== null }
+
+  enterReplay(workId, seq, totalSteps, steps, items) {
+    this.#replayState = { workId, seq, totalSteps, steps, items }
+    this.#dispatch(Ev.WORK_REPLAY_LOADED, { workId, seq, totalSteps, steps, items })
+  }
+
+  exitReplay() {
+    this.#replayState = null
+    this.#dispatch(Ev.WORK_REPLAY_EXITED, {})
   }
 
   #dispatch(name, detail) {

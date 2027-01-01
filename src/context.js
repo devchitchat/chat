@@ -22,6 +22,8 @@ export let uploadService = null
 export let reactionService = null
 export let tokenUsageService = null
 export let secretModeService = null
+export let workService = null
+export let deviceAuthService = null
 export let chatServer = null
 export let logger = null
 
@@ -39,6 +41,8 @@ export function init(services) {
   reactionService = services.reactionService
   tokenUsageService = services.tokenUsageService ?? null
   secretModeService = services.secretModeService ?? null
+  workService       = services.workService       ?? null
+  deviceAuthService = services.deviceAuthService ?? null
   chatServer = services.chatServer ?? null
   logger = services.logger
 }

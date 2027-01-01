@@ -16,7 +16,19 @@ export const DMS_CHANGED           = 'dms-changed'            // { dms } — fir
 export const PRESENCE_UPDATED      = 'presence-updated'       // { userId, status }
 export const MEMBERS_UPDATED       = 'members-updated'        // { channelId, members, bots }
 
+// ── Membership / session ─────────────────────────────────────────────────────
+export const MEMBERSHIP_CHANGED    = 'membership-changed'     // { channelId, isMember }
+export const SESSION_ENDED         = 'session-ended'          // { channelId }
+
+// ── Compose overlay ───────────────────────────────────────────────────────────
+export const COMPOSE_OVERLAY_CHANGED = 'compose-overlay-changed' // { open }
+
+// ── Activity sheet ────────────────────────────────────────────────────────────
+export const ACTIVITY_SHEET_CHANGED  = 'activity-sheet-changed'  // { open }
+export const UNREAD_ACTIVITY_CHANGED = 'unread-activity-changed' // { hasUnread }
+
 // ── Messages ──────────────────────────────────────────────────────────────────
+export const REPLY_COUNT_UPDATED   = 'reply-count-updated'    // { msgId, count }
 export const MESSAGE_ADDED         = 'message-added'          // { channelId, message }
 export const MESSAGE_UPDATED       = 'message-updated'        // { channelId, message }
 export const MESSAGE_DELETED       = 'message-deleted'        // { channelId, msgId }
@@ -53,3 +65,14 @@ export const PROFILE_UPDATED       = 'profile-updated'        // { userId, avata
 
 // ── Secret messaging ──────────────────────────────────────────────────────────
 export const SECRET_MODE_CHANGED   = 'secret-mode-changed'    // { channelId, secretMode }
+
+// ── Work surface ──────────────────────────────────────────────────────────────
+export const WORK_OPENED           = 'work-opened'            // { channelId, work }
+export const WORK_CLOSED           = 'work-closed'            // { channelId, workId, status }
+export const SURFACE_LOADED        = 'surface-loaded'         // { channelId, items }
+export const SURFACE_ITEM_UPSERTED = 'surface-item-upserted'  // { channelId, item }
+export const WORK_STEP_RECORDED    = 'work-step-recorded'     // { workId, step }
+export const WORK_GATE_REQUESTED   = 'work-gate-requested'    // { channelId, workId, gateId, question, actions }
+export const WORK_GATE_RESOLVED    = 'work-gate-resolved'     // { channelId, workId, gateId, action, resolvedBy }
+export const WORK_REPLAY_LOADED    = 'work-replay-loaded'     // { workId, seq, totalSteps, steps, items }
+export const WORK_REPLAY_EXITED    = 'work-replay-exited'     // {}

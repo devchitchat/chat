@@ -4,7 +4,7 @@
 import { renderMarkdown } from '../../markdown.js'
 
 export function handleMsgSend(ws, msg, ctx) {
-  const { channelService, messageService, deliveryService, sendWs, publishChannel, dispatchMentions } = ctx
+  const { channelService, messageService, sendWs, publishChannel } = ctx
   const { channel_id, text, client_msg_id, priority, attachments, parent_msg_id, card } = msg.body || {}
 
   const channel = channelService?.getChannel(channel_id)
@@ -32,35 +32,7 @@ export function handleMsgSend(ws, msg, ctx) {
 
   sendWs(ws, { t: 'msg.ack', reply_to: msg.id, ok: true, body: { msg_id: result.msg_id, seq: result.seq, client_msg_id, priority: result.priority } })
 
-  const renderedText = text?.trim() ? renderMarkdown(text).html : ''
-  const eventBody = {
-    msg_id: result.msg_id, channel_id, channel_kind: channel?.kind ?? null, seq: result.seq,
-    user_id: ws.data.userId, user_display_name: ws.data.displayName,
-    ts: result.ts, text, rendered_text: renderedText,
-    priority: result.priority, attachments: result.attachments ?? [],
-    parent_msg_id: result.parent_msg_id ?? null,
-    ...(result.card ? { card: result.card } : {}),
-  }
-
-  publishChannel(channel_id, { t: 'msg.event', ok: true, body: eventBody })
-
-  // Tell members who aren't viewing this channel that it has a new message (sidebar
-  // unread styling). Their sockets only subscribe to channels they've opened, so this
-  // goes to each member's user topic. Thread replies don't mark the channel unread.
-  if (!result.parent_msg_id) {
-    ctx.notifyChannelActivity?.({ channelId: channel_id, senderId: ws.data.userId, msgId: result.msg_id, seq: result.seq, ts: result.ts })
-  }
-
-  // If this is a thread reply, also publish thread.reply_event so open thread panels update
-  if (result.parent_msg_id) {
-    publishChannel(channel_id, {
-      t: 'thread.reply_event', ok: true,
-      body: { parent_msg_id: result.parent_msg_id, channel_id, reply: eventBody }
-    })
-  }
-
-  deliveryService.advance({ channelId: channel_id, userId: ws.data.userId, afterSeq: result.seq })
-  dispatchMentions({ channelId: channel_id, senderId: ws.data.userId, text, msgId: result.msg_id, seq: result.seq, priority: result.priority })
+  ctx.deliverMessage({ channelId: channel_id, userId: ws.data.userId, displayName: ws.data.displayName, result, text })
 }
 
 export function handleMsgEdit(ws, msg, ctx) {

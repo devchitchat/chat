@@ -65,6 +65,9 @@ export class ChatController {
     listen('session-end',            d => this.#sessionEnd(d))
     listen('search:message-selected', d => this.#onSearchMessageSelected(d))
     listen('set-dm-secret-mode',     d => this.#setDmSecretMode(d))
+    listen('work:gate_resolve',      d => this.#resolveGate(d))
+    listen('work:replay_seek',       d => this.#replaySeek(d))
+    listen('work:replay_exit',       () => this.#replayExit())
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -291,6 +294,18 @@ export class ChatController {
   #taskToggle({ msgId, channelId, text }) {
     // Task checkboxes: send the full updated text with checkbox toggled
     this.#ws.send({ t: 'msg.edit', body: { msg_id: msgId, channel_id: channelId, text } })
+  }
+
+  #resolveGate({ workId, gateId, action }) {
+    this.#ws.send({ t: 'work.gate_resolve', body: { work_id: workId, gate_id: gateId, action } })
+  }
+
+  #replaySeek({ workId, seq }) {
+    this.#ws.send({ t: 'work.replay', body: { work_id: workId, seq } })
+  }
+
+  #replayExit() {
+    this.#model.exitReplay()
   }
 
   async #previewText({ text, resolve }) {

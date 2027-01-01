@@ -228,8 +228,11 @@ export function handleUserList(ws, msg, ctx) {
 }
 
 export function handleBotList(ws, msg, ctx) {
-  const { auth, sendWs } = ctx
-  const bots = auth.listUsersBasic().filter(u => u.roles.includes('bot'))
+  const { auth, botService, sendWs } = ctx
+  const activeBotIds = botService.listActiveBotIds()
+  const bots = auth.listUsersBasic()
+    .filter(u => u.roles.includes('bot'))
+    .map(u => ({ ...u, active: activeBotIds.has(u.user_id) }))
   sendWs(ws, { t: 'bot.list_result', reply_to: msg.id, ok: true, body: { bots } })
 }
 

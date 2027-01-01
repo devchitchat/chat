@@ -9,14 +9,19 @@ export function GET(req) {
   if (session instanceof Response) return session
 
   const bots = botService.listBots({ requestingUserId: session.user.user_id })
+  const now = Date.now()
 
   return {
     user: session.user,
     pageTitle: 'Admin — Bots',
-    bots: bots.map(b => ({
-      ...b,
-      created_at_fmt: new Date(b.created_at).toLocaleString(),
-    })),
+    bots: bots.map(b => {
+      const active = b.tokens.some(t => !t.revoked_at && (t.expires_at == null || t.expires_at > now))
+      return {
+        ...b,
+        created_at_fmt: new Date(b.created_at).toLocaleString(),
+        active,
+      }
+    }),
   }
 }
 

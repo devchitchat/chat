@@ -1,0 +1,13 @@
+<section class="auth-device">
+  {{#if approved}}
+  <div class="auth-device-card auth-device-card--success">
+    <h1 class="auth-device-title">Access granted</h1>
+    <p>Your agent is now authorized. You can close this tab — it will connect automatically.</p>
+  </div>
+  {{else}}
+  <div class="auth-device-card auth-device-card--denied">
+    <h1 class="auth-device-title">Access denied</h1>
+    <p>The request was denied. Your agent will not be able to connect.</p>
+  </div>
+  {{/if}}
+</section>

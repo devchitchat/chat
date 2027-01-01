@@ -149,7 +149,7 @@ export function applyAvatarToEl(el, avatarData, displayName) {
  *   isThreadReply — omits the "Reply in thread" button (threads can't be nested)
  *   getAvatar     — optional function returning avatar data for a userId
  */
-export function makeMessageEl({ msg_id, seq, user_id, user_display_name, ts, text, rendered_text, edited_at, attachments }, { userId, userHandle, knownHandles, isThreadReply = false, getAvatar } = {}) {
+export function makeMessageEl({ msg_id, seq, user_id, user_display_name, ts, text, rendered_text, edited_at, attachments }, { userId, userHandle, knownHandles, isThreadReply = false, getAvatar, isBot } = {}) {
   const article = document.createElement('article')
   article.className = 'message'
   article.dataset.seq = seq
@@ -166,7 +166,7 @@ export function makeMessageEl({ msg_id, seq, user_id, user_display_name, ts, tex
   const textHtml = rendered_text ?? (text ? renderText(text, { userHandle, knownHandles }) : '')
   article.innerHTML = `
       <div class="msg-avatar" data-avatar-user="${escHtml(user_id)}" aria-hidden="true"></div>
-      <span class="message-handle${isSelf ? '' : ' dm-trigger'}" data-user-id="${escHtml(user_id)}" title="${isSelf ? '' : 'Send a direct message'}">${escHtml(user_display_name ?? user_id)}</span>
+      <span class="message-handle${isSelf ? '' : ' dm-trigger'}" data-user-id="${escHtml(user_id)}" title="${isSelf ? '' : 'Send a direct message'}">${escHtml(user_display_name ?? user_id)}${isBot?.(user_id) ? ' <span class="agent-pill">Agent</span>' : ''}</span>
       <time class="message-time" datetime="${ts}">${time}${editedHtml}</time>
       ${textHtml ? `<div class="message-text">${textHtml}</div>` : ''}
       ${attachmentHtml}

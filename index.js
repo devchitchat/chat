@@ -11,6 +11,8 @@ import { SqliteUserSettingsRepository } from './src/adapters/SqliteUserSettingsR
 import { UploadService } from './src/services/UploadService.js'
 import { LocalFileStore } from './src/adapters/LocalFileStore.js'
 import { SqliteUploadRepository } from './src/adapters/SqliteUploadRepository.js'
+import { DeviceAuthService } from './src/services/DeviceAuthService.js'
+import { SqliteDeviceAuthRepository } from './src/adapters/SqliteDeviceAuthRepository.js'
 
 const CHAT_PAGES_DIR = import.meta.dir + '/pages'
 const CHAT_PUBLIC_DIR = CHAT_PAGES_DIR + '/public'
@@ -33,6 +35,12 @@ async function _setupServices(config = {}) {
 
   const chat = new ChatServer({ db, logger })
   const userSettingsService = new UserSettingsService({ userSettingsRepo: new SqliteUserSettingsRepository({ db }) })
+  const baseUrl = config.baseUrl ?? process.env.BASE_URL ?? `http://localhost:${process.env.PORT ?? 3000}`
+  const deviceAuthService = new DeviceAuthService({
+    deviceAuthRepo: new SqliteDeviceAuthRepository({ db }),
+    botService:     chat.botService,
+    baseUrl:        basePath ? `${baseUrl}${basePath}` : baseUrl,
+  })
   const uploadService = new UploadService({
     uploadRepo: new SqliteUploadRepository({ db }),
     fileStore: new LocalFileStore(),
@@ -60,6 +68,8 @@ async function _setupServices(config = {}) {
     reactionService: chat.reactionService,
     tokenUsageService: chat.tokenUsageService,
     secretModeService: chat.secretModeService,
+    workService:       chat.workService,
+    deviceAuthService,
     chatServer: chat,
     logger,
   })
@@ -114,6 +124,23 @@ export async function setup(config = {}) {
       data: session ? { userId: session.user.user_id, sessionId: session.session_id, displayName: session.user.display_name } : {}
     })) return
     return new Response('WebSocket upgrade required', { status: 426 })
+  }
+
+  // OAuth authorization server metadata (RFC 8414)
+  // MCP clients read this after receiving a 401 from /mcp to discover
+  // the device auth and token endpoints.
+  routes['/.well-known/oauth-authorization-server'] = (req) => {
+    const origin = process.env.BASE_URL ?? `${new URL(req.url).protocol}//${new URL(req.url).host}`
+    const base   = basePath ? `${origin}${basePath}` : origin
+    return Response.json({
+      issuer:                                base,
+      device_authorization_endpoint:         `${base}/api/device`,
+      token_endpoint:                        `${base}/api/device/token`,
+      grant_types_supported:                 ['urn:ietf:params:oauth:grant-type:device_code'],
+      token_endpoint_auth_methods_supported: ['none'],
+      response_types_supported:              ['token'],
+      scopes_supported:                      ['mcp'],
+    }, { headers: { 'Access-Control-Allow-Origin': '*' } })
   }
 
   routes[p('/sw.js')] = () => new Response(
@@ -172,13 +199,22 @@ export async function start(config = {}) {
     wsIdleTimeout = Number(process.env.WS_IDLE_TIMEOUT ?? 30),
   } = config
 
-  const { chat, db, logger, p, basePath, dev } = await _setupServices(config)
-
   async function getTlsIfAvailable() {
     const cert = Bun.file(tlsCert)
     if (await cert.exists()) return { cert, key: Bun.file(tlsKey) }
     return null
   }
+
+  const tls = await getTlsIfAvailable()
+
+  // Auto-detect scheme so verification_uri and discovery docs use https://
+  // when TLS certs are present, unless BASE_URL is already set explicitly.
+  if (!process.env.BASE_URL && !config.baseUrl && tls) {
+    const hostname = new URL(`http://localhost:${port}`).hostname
+    config = { ...config, baseUrl: `https://${hostname}:${port}` }
+  }
+
+  const { chat, db, logger, p, basePath, dev } = await _setupServices(config)
 
   const server = await createServer({
     pagesDir: CHAT_PAGES_DIR,
@@ -196,6 +232,19 @@ export async function start(config = {}) {
         })) return
         return new Response('WebSocket upgrade required', { status: 426 })
       },
+      '/.well-known/oauth-authorization-server': (req) => {
+        const origin = process.env.BASE_URL ?? `${new URL(req.url).protocol}//${new URL(req.url).host}`
+        const base   = basePath ? `${origin}${basePath}` : origin
+        return Response.json({
+          issuer:                                base,
+          device_authorization_endpoint:         `${base}/api/device`,
+          token_endpoint:                        `${base}/api/device/token`,
+          grant_types_supported:                 ['urn:ietf:params:oauth:grant-type:device_code'],
+          token_endpoint_auth_methods_supported: ['none'],
+          response_types_supported:              ['token'],
+          scopes_supported:                      ['mcp'],
+        }, { headers: { 'Access-Control-Allow-Origin': '*' } })
+      },
       [p('/sw.js')]: () => new Response(
         Bun.file(CHAT_PAGES_DIR + '/public/sw.js'),
         { headers: { 'Content-Type': 'application/javascript; charset=utf-8', 'Service-Worker-Allowed': `${basePath}/`, 'Cache-Control': 'no-cache, no-store' } }
@@ -211,7 +260,7 @@ export async function start(config = {}) {
       ),
     },
     websocket: chat.websocket,
-    tls: await getTlsIfAvailable(),
+    tls,
     onShutdown: (server) => {
       logger.info('server.shutdown', {})
       server.stop()

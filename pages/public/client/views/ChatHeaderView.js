@@ -72,8 +72,7 @@ export class ChatHeaderView {
       // Show/hide join banner
       const joinBanner = document.getElementById('join-banner')
       if (joinBanner) {
-        const panel = document.querySelector('.chat-panel')
-        const isMember = panel?.dataset.isMember !== 'false'
+        const isMember = e.detail.meta?.isMember !== false
         joinBanner.hidden = isMember || kind === 'dm'
       }
 
@@ -99,13 +98,10 @@ export class ChatHeaderView {
     })
 
     // Auto-join: hide the join banner when the server confirms membership
-    document.addEventListener('channel:auto-joined', e => {
+    this.#model.addEventListener(Ev.MEMBERSHIP_CHANGED, e => {
       if (e.detail?.channelId !== this.#model.currentChannelId) return
       const joinBanner = document.getElementById('join-banner')
-      if (joinBanner) joinBanner.hidden = true
-      // Update the panel data attribute so subsequent CHANNEL_SELECTED reads correctly
-      const panel = document.querySelector('.chat-panel')
-      if (panel) panel.dataset.isMember = 'true'
+      if (joinBanner) joinBanner.hidden = e.detail.isMember !== false
     })
 
     // When a call starts and user isn't in it, signal the incoming call toast

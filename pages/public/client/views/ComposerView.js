@@ -75,8 +75,10 @@ export class ComposerView {
 
   #bindModelEvents() {
     this.#model.addEventListener(Ev.MEMBERS_UPDATED, e => {
-      this.#members = [...(e.detail.members ?? []), ...(e.detail.bots ?? [])]
-        .filter(m => m.handle)
+      this.#members = [
+        ...(e.detail.members ?? []),
+        ...(e.detail.bots ?? []).filter(b => b.active !== false),
+      ].filter(m => m.handle)
     })
 
     this.#model.addEventListener(Ev.CHANNEL_SELECTED, e => {
@@ -103,7 +105,7 @@ export class ComposerView {
     })
 
     // Session ended: disable the composer
-    document.addEventListener('session:ended', e => {
+    this.#model.addEventListener(Ev.SESSION_ENDED, e => {
       if (e.detail.channelId === this.#model.currentChannelId) {
         this.#setDisabled(true)
       }
@@ -482,8 +484,7 @@ export class ComposerView {
     this.#composeOpen = true
     if (this.#overlayTaEl) this.#overlayTaEl.value = this.#textareaEl?.value ?? ''
 
-    const messagesEl = document.getElementById('messages')
-    if (messagesEl) messagesEl.hidden = true
+    this.#model.setComposeOverlayOpen(true)
     this.#composerEl.hidden = true
     this.#overlayEl.hidden  = false
     this.#switchComposeTab('write')
@@ -500,8 +501,7 @@ export class ComposerView {
     if (!this.#composeOpen || !this.#overlayEl) return
     this.#composeOpen = false
 
-    const messagesEl = document.getElementById('messages')
-    if (messagesEl) messagesEl.hidden = false
+    this.#model.setComposeOverlayOpen(false)
     this.#composerEl.hidden = false
     this.#overlayEl.hidden  = true
     this.#textareaEl?.focus()

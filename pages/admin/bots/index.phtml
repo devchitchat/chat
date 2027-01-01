@@ -36,6 +36,7 @@
           <th>Handle</th>
           <th>Display name</th>
           <th>Tokens</th>
+          <th>Status</th>
           <th>Created</th>
           <th></th>
         </tr>
@@ -46,6 +47,7 @@
           <td><code>{{handle}}</code></td>
           <td>{{display_name}}</td>
           <td>{{tokens.length}}</td>
+          <td>{{#if active}}<span class="status-badge status-badge--active">Active</span>{{else}}<span class="status-badge status-badge--inactive">No active token</span>{{/if}}</td>
           <td>{{created_at_fmt}}</td>
           <td><a href="{{base}}/admin/bots/{{user_id}}" class="btn-ghost">Manage</a></td>
         </tr>

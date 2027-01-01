@@ -76,11 +76,48 @@ export class WebSocketController {
         ws.send({ t: 'thread.channel_list', body: { channel_id: cid } })
       }
 
-      // Hide the join banner whenever we receive channel.joined for the current channel.
+      // Update membership state whenever we receive channel.joined for the current channel.
       // This covers both explicit join (join button) and auto-join (first message sent).
       if (cid === model.currentChannelId) {
-        document.dispatchEvent(new CustomEvent('channel:auto-joined', { detail: { channelId: cid } }))
+        model.setMembership(cid, true)
       }
+
+      // Load the current surface for this channel
+      if (cid) ws.send({ t: 'surface.get', body: { channel_id: cid } })
+    })
+
+    // ── Work surface ─────────────────────────────────────────────────────────
+
+    ws.on('surface.get_result', ({ channel_id, items }) => {
+      if (channel_id) model.setSurfaceItems(channel_id, items)
+    })
+
+    ws.on('work.opened', ({ channel_id, work_id, title, owner_user_id, status, created_at }) => {
+      model.setActiveWork(channel_id, { work_id, channel_id, title, owner_user_id, status, created_at })
+    })
+
+    ws.on('work.closed', ({ channel_id, work_id, status }) => {
+      model.clearActiveWork(channel_id, work_id, status)
+    })
+
+    ws.on('surface.item_upserted', ({ channel_id, item_id, kind, data, version, updated_at, actor_id }) => {
+      if (channel_id) model.upsertSurfaceItem(channel_id, { item_id, channel_id, kind, data, version, updated_at, actor_id })
+    })
+
+    ws.on('work.step_recorded', ({ work_id, seq, actor_id, action, summary, at }) => {
+      model.addWorkStep(work_id, { work_id, seq, actor_id, action, summary, at })
+    })
+
+    ws.on('work.gate_requested', ({ channel_id, work_id, gate_id, question, actions }) => {
+      if (channel_id) model.noteGateRequested(channel_id, work_id, { gate_id, question, actions })
+    })
+
+    ws.on('work.gate_resolved', ({ channel_id, work_id, gate_id, action, resolved_by }) => {
+      if (channel_id) model.noteGateResolved(channel_id, work_id, { gate_id, action, resolved_by })
+    })
+
+    ws.on('work.replay_result', ({ work_id, seq, total_steps, steps, items }) => {
+      model.enterReplay(work_id, seq, total_steps, steps ?? [], items ?? [])
     })
 
     // ── Member lists ───────────────────────────────────────────────────────
@@ -113,6 +150,10 @@ export class WebSocketController {
     ws.on('msg.list_result', ({ messages, has_more, direction, channel_id }) => {
       const channelId = channel_id ?? model.currentChannelId
       if (!channelId) return
+
+      for (const msg of (messages ?? [])) {
+        if (msg.reply_count != null) model.setReplyCount(msg.msg_id, msg.reply_count)
+      }
 
       if (direction === 'before') {
         model.prependMessages(channelId, messages ?? [], has_more ?? false)
@@ -263,7 +304,7 @@ export class WebSocketController {
     // ── Session ────────────────────────────────────────────────────────────
     ws.on('session.ended', ({ channel_id, session_ends_at }) => {
       model.upsertChannel({ channel_id, session_ends_at })
-      document.dispatchEvent(new CustomEvent('session:ended', { detail: { channelId: channel_id, sessionEndsAt: session_ends_at } }))
+      model.setSessionEnded(channel_id)
     })
 
     // ── Notifications → Activity feed ──────────────────────────────────────
@@ -312,6 +353,7 @@ export class WebSocketController {
     ws.on('thread.reply_event', ({ parent_msg_id, channel_id, reply }) => {
       // Update open thread panel if this reply belongs to it
       model.addThreadReply(parent_msg_id, reply)
+      model.setReplyCount(parent_msg_id, model.getReplyCount(parent_msg_id) + 1)
       // Keep channel thread list fresh: update reply_count + last_reply_ts for this thread
       const existing = model.channelThreadsFor(channel_id)
       if (existing.length > 0) {

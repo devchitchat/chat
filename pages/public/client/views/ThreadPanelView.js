@@ -58,7 +58,7 @@ export class ThreadPanelView {
     const composerEl = panelEl.querySelector('.thread-composer')
     if (this.#inputEl && composerEl) {
       this.#mentionPicker = new MentionPicker(
-        this.#inputEl, composerEl, () => [...model.members, ...model.bots],
+        this.#inputEl, composerEl, () => [...model.members, ...model.bots.filter(b => b.active !== false)],
       )
     }
 
@@ -86,6 +86,7 @@ export class ThreadPanelView {
     m.addEventListener(Ev.MESSAGE_UPDATED,      e => this.#onParentUpdated(e.detail))
     m.addEventListener(Ev.CHANNEL_SELECTED,     () => this.#onThreadClosed())
     m.addEventListener(Ev.PROFILE_UPDATED,      e => this.#onProfileUpdated(e.detail))
+    m.addEventListener(Ev.MEMBERS_UPDATED,      () => this.#reapplyAgentPills())
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -118,6 +119,7 @@ export class ThreadPanelView {
           userHandle:   this.#model.userHandle,
           knownHandles: this.#model.knownHandles,
           getAvatar:    uid => this.#model.getMemberAvatar(uid),
+          isBot:        uid => this.#model.bots.some(b => b.user_id === uid),
         })
         // Strip interactive elements from the clone
         clone.querySelector('.message-hover-actions')?.remove()
@@ -261,12 +263,25 @@ export class ThreadPanelView {
       knownHandles:  this.#model.knownHandles,
       isThreadReply: true,
       getAvatar:     uid => this.#model.getMemberAvatar(uid),
+      isBot:         uid => this.#model.bots.some(b => b.user_id === uid),
     })
     renderQuickPicksSlot(article.querySelector('.quick-picks'))
     if (reply.reactions?.length) {
       renderReactionBar(article, reply.reactions, reply.msg_id)
     }
     return article
+  }
+
+  #reapplyAgentPills() {
+    const botIds = new Set(this.#model.bots.map(b => b.user_id))
+    for (const container of [this.#anchorEl, this.#repliesEl]) {
+      if (!container) continue
+      for (const handle of container.querySelectorAll('.message-handle[data-user-id]')) {
+        if (botIds.has(handle.dataset.userId) && !handle.querySelector('.agent-pill')) {
+          handle.insertAdjacentHTML('beforeend', ' <span class="agent-pill">Agent</span>')
+        }
+      }
+    }
   }
 
   #scrollToBottom() {

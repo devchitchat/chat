@@ -31,6 +31,8 @@ import { initSwipeNav }          from './swipe-nav.js'
 import { initRouter }            from './router.js'
 import { attachResizeHandle }    from './resizable.js'
 import { attachSheetSwipeDismiss } from './swipe-dismiss.js'
+import { WorkSurfaceView }         from './views/WorkSurfaceView.js'
+import * as Ev                     from './model/events.js'
 
 const BASE_PATH = window.__BASE_PATH__ ?? ''
 
@@ -144,6 +146,13 @@ if (chatPanelEl) {
     new ComposerView(model, composerEl)
   }
 
+  // WorkSurfaceView
+  const workSurfacePanelEl = document.getElementById('work-surface-panel')
+  const surfaceToggleBtn   = document.getElementById('btn-surface-toggle')
+  if (workSurfacePanelEl && surfaceToggleBtn) {
+    new WorkSurfaceView(model, workSurfacePanelEl, surfaceToggleBtn)
+  }
+
   // CallView (WebRTC) — only if call UI elements are present
   const tilePanelEl = document.getElementById('tile-panel')
   if (tilePanelEl || document.getElementById('btn-start-call')) {
@@ -212,9 +221,6 @@ document.addEventListener('chatpanel:navigated', e => {
     secretMode:     panel?.dataset.secretMode === 'true',
     otherUserId:    panel?.dataset.otherUserId ?? null,
   })
-
-  // Update join banner visibility
-  _updateJoinBanner()
 
   // Join the new channel on the server (WebSocketController handles the response)
   ws.send({ t: 'channel.join', body: { channel_id: channelId } })
@@ -303,8 +309,7 @@ function openActivitySheet() {
   sidebarBtnActivity?.classList.add('active')
   _renderActivityFeed()
   model.markActivityRead()
-  if (activityDot) activityDot.hidden = true
-  if (sidebarActivityDot) sidebarActivityDot.hidden = true
+  model.setActivitySheetOpen(true)
 }
 
 function closeActivitySheet() {
@@ -312,6 +317,7 @@ function closeActivitySheet() {
   activityBackdrop.classList.remove('visible')
   activitySheet.classList.remove('visible')
   sidebarBtnActivity?.classList.remove('active')
+  model.setActivitySheetOpen(false)
   const done = () => { activitySheet.hidden = true; activityBackdrop.hidden = true }
   let timer = setTimeout(done, 300)
   activitySheet.addEventListener('transitionend', () => { clearTimeout(timer); done() }, { once: true })
@@ -337,9 +343,10 @@ function _renderActivityFeed() {
     </div>`).join('')
 }
 
-model.addEventListener('activity-item-added', () => {
-  if (activityDot) activityDot.hidden = false
-  if (sidebarActivityDot) sidebarActivityDot.hidden = false
+model.addEventListener(Ev.UNREAD_ACTIVITY_CHANGED, e => {
+  const hasUnread = e.detail.hasUnread
+  if (activityDot) activityDot.hidden = !hasUnread
+  if (sidebarActivityDot) sidebarActivityDot.hidden = !hasUnread
 })
 
 if (activityCancel) activityCancel.addEventListener('click', closeActivitySheet)
@@ -631,12 +638,11 @@ _refreshPushSubscribed().then(_updateNotifUI)
 const joinBanner    = document.getElementById('join-banner')
 const btnJoinChannel = document.getElementById('btn-join-channel')
 
-function _updateJoinBanner() {
-  if (!joinBanner) return
-  const panel   = document.querySelector('.chat-panel')
-  const isMember = panel?.dataset.isMember !== 'false'
-  joinBanner.hidden = isMember
-}
+// Keep join banner in sync with membership state from the model
+model.addEventListener(Ev.MEMBERSHIP_CHANGED, e => {
+  if (e.detail.channelId !== model.currentChannelId) return
+  if (joinBanner) joinBanner.hidden = e.detail.isMember !== false
+})
 
 if (btnJoinChannel) {
   btnJoinChannel.addEventListener('click', () => {

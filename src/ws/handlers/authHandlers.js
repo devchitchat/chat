@@ -15,6 +15,8 @@ export function handleHello(ws, msg, ctx) {
     const bot = botService.authenticateToken(bot_token)
     user = { user_id: bot.userId, handle: bot.handle, display_name: bot.displayName, roles: bot.roles }
     attachUser(ws, user, null)
+    ws.data.tokenScope  = bot.scope  ?? null
+    ws.data.tokenWorkId = bot.workId ?? null
   } else if (session_token) {
     const session = auth.validateSession(session_token)
     if (session) {

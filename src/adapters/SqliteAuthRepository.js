@@ -72,7 +72,7 @@ export class SqliteAuthRepository {
 
   findUserById({ userId }) {
     return this.db.prepare(
-      'SELECT user_id, handle, display_name, roles_json, avatar_initials, avatar_color, avatar_url FROM users WHERE user_id = ?'
+      'SELECT user_id, handle, display_name, roles_json, avatar_initials, avatar_color, avatar_url, owner_user_id FROM users WHERE user_id = ?'
     ).get(userId) ?? null
   }
 
@@ -150,18 +150,36 @@ export class SqliteAuthRepository {
 
   // ── Bot tokens ─────────────────────────────────────────────────────────────
 
-  insertBotUser({ userId, handle, displayName, now }) {
+  insertBotUser({ userId, handle, displayName, now, ownerUserId = null }) {
+    this.db.prepare(
+      `INSERT INTO users (user_id, handle, display_name, roles_json, password_hash, created_at, owner_user_id)
+       VALUES (?, ?, ?, '["bot"]', NULL, ?, ?)`
+    ).run(userId, handle, displayName, now, ownerUserId)
+  }
+
+  insertHelperUser({ userId, handle, displayName, now }) {
     this.db.prepare(
       `INSERT INTO users (user_id, handle, display_name, roles_json, password_hash, created_at)
-       VALUES (?, ?, ?, '["bot"]', NULL, ?)`
+       VALUES (?, ?, ?, '["bot","helper"]', NULL, ?)`
     ).run(userId, handle, displayName, now)
   }
 
-  insertBotToken({ tokenId, userId, tokenHash, label, now, expiresAt = null }) {
+  insertBotToken({ tokenId, userId, tokenHash, label, now, expiresAt = null, scope = null, parentTokenId = null, workId = null }) {
     this.db.prepare(
-      `INSERT INTO bot_tokens (token_id, user_id, token_hash, label, created_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).run(tokenId, userId, tokenHash, label ?? null, now, expiresAt)
+      `INSERT INTO bot_tokens (token_id, user_id, token_hash, label, created_at, expires_at, scope, parent_token_id, work_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(tokenId, userId, tokenHash, label ?? null, now, expiresAt, scope, parentTokenId, workId)
+  }
+
+  listActiveBotIds({ now }) {
+    return this.db.prepare(
+      `SELECT DISTINCT u.user_id
+       FROM users u
+       JOIN bot_tokens bt ON bt.user_id = u.user_id
+       WHERE u.roles_json LIKE '%"bot"%'
+         AND bt.revoked_at IS NULL
+         AND (bt.expires_at IS NULL OR bt.expires_at > ?)`
+    ).all(now).map(r => r.user_id)
   }
 
   listBotTokens({ userId }) {
@@ -183,14 +201,31 @@ export class SqliteAuthRepository {
 
   findBotTokenByHash({ tokenHash, now }) {
     return this.db.prepare(
-      `SELECT bt.token_id, bt.user_id, bt.last_used_at,
-              u.handle, u.display_name, u.roles_json
+      `SELECT bt.token_id, bt.user_id, bt.last_used_at, bt.scope, bt.work_id,
+              u.handle, u.display_name, u.roles_json, u.owner_user_id
        FROM bot_tokens bt
        JOIN users u ON u.user_id = bt.user_id
        WHERE bt.token_hash = ?
          AND bt.revoked_at IS NULL
          AND (bt.expires_at IS NULL OR bt.expires_at > ?)`
     ).get(tokenHash, now) ?? null
+  }
+
+  /** Lightweight token validity check by ID — does not touch last_used_at. */
+  findBotTokenById({ tokenId, now }) {
+    return this.db.prepare(
+      `SELECT bt.token_id
+       FROM bot_tokens bt
+       WHERE bt.token_id = ?
+         AND bt.revoked_at IS NULL
+         AND (bt.expires_at IS NULL OR bt.expires_at > ?)`
+    ).get(tokenId, now) ?? null
+  }
+
+  revokeWorkScopedTokens({ workId, now }) {
+    this.db.prepare(
+      `UPDATE bot_tokens SET revoked_at = ? WHERE work_id = ? AND revoked_at IS NULL`
+    ).run(now, workId)
   }
 
   touchBotToken({ tokenId, now }) {
